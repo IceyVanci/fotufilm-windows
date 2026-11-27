@@ -225,3 +225,19 @@ DX 条码的钟轨与数据轨、反相扫描的片基黑点（线性光抬升�
 - 导出的目标文件夹不存在时直接说 “The folder this export was going into does not exist.”，
   不再报成「文件写不进去」。
 - 中文、空格、emoji 路径（`F:\Futo\tmp\中文 目录 📷\照片.NEF`）已验证可打开、可导出。
+
+## 十一、更新提示
+
+Windows 上没有安装器，也没有上游 Sparkle 那套更新源，引擎的更新服务在本移植里是关闭的（`capabilities.updates` 为 false），「检查更新」菜单因此不出现。这一节补的是另一件事：直接问 GitHub 仓库有没有新版本，有就在工具栏下显示一条可关闭的提示。
+
+- 启动约三秒后请求一次 `api.github.com/repos/IceyVanci/fotufilm-windows/releases?per_page=10`，之后至少隔一天再问；失败（断网、超时、非 200）什么都不显示，六小时后再试。
+- 只认「非草稿、非预发布（除非设置里勾了预发布）、且已上传 win64 exe」的发布；版本按 `主.次.修订-wN` 四段比较，`w` 号也参与，所以 w5 → w6 算更新。
+- 提示条可「查看」（打开发布页）或「忽略」（记住该 tag，之后不再提示）。
+- 复用上游已有的 `updateChecksAutomatically`（默认开）与 `updateSkipped`；本移植新增 `updateNextCheck`，记录下次可检查的时间。
+- 不联网：`FOTUFILM_NO_UPDATE_CHECK=1`；测试用 `FOTUFILM_UPDATE_FEED` 指向假 feed（URL，或本地文件路径）。
+
+新增文件：`flutter/lib/model/update_check.dart`（版本解析与比较、发布筛选、检查节奏与状态）、`flutter/lib/model/update_feed_io.dart` 与 `update_feed_stub.dart`（取回 feed 文本，失败返回空）、`flutter/lib/ui/workspace/update_notice.dart`（提示条）。
+
+补丁：`port/patches/flutter_lib_app_workspace.patch`（挂载提示条）、`port/patches/flutter_lib_model_settings.patch`（新增一个键）。
+
+说明：这一节的功能不在 1.17.0-w5 里，随下一次同步进入构建。

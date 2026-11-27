@@ -1,0 +1,12 @@
+diff --git a/flutter/lib/model/settings.dart b/flutter/lib/model/settings.dart
+index 64ac8e9..9bce608 100644
+--- a/flutter/lib/model/settings.dart
++++ b/flutter/lib/model/settings.dart
+@@ -50,6 +50,7 @@ class AppSettings extends ChangeNotifier {
+     'updatePrereleases': false,
+     'updateLastCheck': null,
+     'updateSkipped': null,
++    'updateNextCheck': null,
+     'pluginOfferDeclined': null,
+   };
+ 

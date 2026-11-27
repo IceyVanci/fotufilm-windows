@@ -1,8 +1,17 @@
 diff --git a/flutter/lib/app/workspace.dart b/flutter/lib/app/workspace.dart
-index 115095b..af215b4 100644
+index 115095b..9ac15f5 100644
 --- a/flutter/lib/app/workspace.dart
 +++ b/flutter/lib/app/workspace.dart
-@@ -157,8 +157,8 @@ class _WorkspaceState extends State<Workspace> {
+@@ -21,6 +21,8 @@ import '../ui/phone/phone_editor.dart';
+ import '../ui/phone/phone_gallery.dart';
+ import '../ui/theme/theme.dart';
+ import '../ui/workspace/app_dialogs.dart';
++import '../ui/workspace/gpu_notice.dart';
++import '../ui/workspace/update_notice.dart';
+ import '../ui/workspace/editing_dialogs.dart';
+ import '../ui/workspace/export_dialog.dart';
+ import '../ui/workspace/film_library.dart';
+@@ -157,8 +159,8 @@ class _WorkspaceState extends State<Workspace> {
      if (!editor.ready) return;
      // A phone's gallery opens one photograph at a time: its editor has no strip of the others.
      final files = await chooseFiles([
@@ -13,7 +22,16 @@ index 115095b..af215b4 100644
      ], single: editor.gallery.available);
      if (!kIsWeb && files.isNotEmpty) HostWindow.noteRecent([for (final f in files) f.path]);
      // One file brings its folder into the strip.
-@@ -341,7 +341,7 @@ class _WorkspaceState extends State<Workspace> {
+@@ -255,6 +257,8 @@ class _WorkspaceState extends State<Workspace> {
+                     Column(children: [
+                       AppDialogHost(editor: editor),
+                       if (!widget.phone) EditorToolbar(commands: commands),
++                      if (!widget.phone) const GpuNotice(),
++                      if (!widget.phone) UpdateNotice(settings: editor.settings),
+                       // The photo library covers the panels when it is shown.
+                       Expanded(
+                         child: Stack(children: [
+@@ -341,7 +345,7 @@ class _WorkspaceState extends State<Workspace> {
            bottom: 0,
            width: hit,
            child: _Resizer(
@@ -22,7 +40,7 @@ index 115095b..af215b4 100644
              onDrag: (dx) => layout.setWidth(PanelSide.film, layout.widths.film + dx),
              onEnd: layout.keepWidths,
              onReset: () => layout.setWidth(PanelSide.film, Metrics.filmWidth, keep: true),
-@@ -354,7 +354,7 @@ class _WorkspaceState extends State<Workspace> {
+@@ -354,7 +358,7 @@ class _WorkspaceState extends State<Workspace> {
            bottom: 0,
            width: hit,
            child: _Resizer(
@@ -31,7 +49,7 @@ index 115095b..af215b4 100644
              onDrag: (dx) =>
                  layout.setWidth(PanelSide.inspector, layout.widths.inspector - dx),
              onEnd: layout.keepWidths,
-@@ -467,7 +467,7 @@ class _DockGrabber extends StatelessWidget {
+@@ -467,7 +471,7 @@ class _DockGrabber extends StatelessWidget {
    @override
    Widget build(BuildContext context) => Semantics(
          button: true,
@@ -40,19 +58,3 @@ index 115095b..af215b4 100644
          child: GestureDetector(
            behavior: HitTestBehavior.opaque,
            onVerticalDragUpdate: (d) => onDrag(d.delta.dy),
-@@ -21,6 +21,7 @@ import '../ui/phone/phone_editor.dart';
- import '../ui/phone/phone_gallery.dart';
- import '../ui/theme/theme.dart';
- import '../ui/workspace/app_dialogs.dart';
-+import '../ui/workspace/gpu_notice.dart';
- import '../ui/workspace/editing_dialogs.dart';
- import '../ui/workspace/export_dialog.dart';
- import '../ui/workspace/film_library.dart';
-@@ -255,6 +256,7 @@ class _WorkspaceState extends State<Workspace> {
-                     Column(children: [
-                       AppDialogHost(editor: editor),
-                       if (!widget.phone) EditorToolbar(commands: commands),
-+                      if (!widget.phone) const GpuNotice(),
-                       // The photo library covers the panels when it is shown.
-                       Expanded(
-                         child: Stack(children: [

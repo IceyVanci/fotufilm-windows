@@ -1,5 +1,5 @@
 diff --git a/flutter/lib/ui/workspace/overlays.dart b/flutter/lib/ui/workspace/overlays.dart
-index 4869ff2..e211bd6 100644
+index edb288f..a4a7cdd 100644
 --- a/flutter/lib/ui/workspace/overlays.dart
 +++ b/flutter/lib/ui/workspace/overlays.dart
 @@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
@@ -14,7 +14,7 @@ index 4869ff2..e211bd6 100644
        return Center(
          child: Padding(
            padding: const EdgeInsets.all(24),
--          child: Text('The engine could not start. $error',
+-          child: Text('引擎无法启动。$error',
 +          // Without a Vulkan device the engine cannot start at all, and its "not linked" message
 +          // would be wrong: say what the strip says instead.
 +          child: Text(
