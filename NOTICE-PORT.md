@@ -241,3 +241,71 @@ Windows 上没有安装器，也没有上游 Sparkle 那套更新源，引擎的
 补丁：`port/patches/flutter_lib_app_workspace.patch`（挂载提示条）、`port/patches/flutter_lib_model_settings.patch`（新增一个键）。
 
 说明：这一节的功能不在 1.17.0-w5 里，随下一次同步进入构建。
+
+## 十二、1.18.0-w1 —— 打印校色与自动曝光、广色域去钳位
+
+跟随上游 **v1.18**（`10eed5d`，2026-12-03）。上游这一版有五个提交，本移植只取其中三个：打印计时（#366）、广色域与测光（#367）、Digital Reference 与 Portra 400 重标定（#365）。另外两个不作为移植功能，理由见本节末。
+
+### 打印计时（#366）
+
+上游新加 `Sources/FotufilmCore/PrintTiming.swift`（1,737 行，只用 Foundation）与
+`WebPrintTimingRequest.swift`；`HostService` 多了 `autoPrintExposure`、`balancePrintNeutral`
+两个 host call。C 侧没有改动：`fotufilm_host_call` 一直是按方法名转发，Windows 因此直接可用。
+
+打印面板的 `printAdjustControls` 顶部出现两个按钮：
+
+- **自动曝光**：按介质求解屏幕曝光、放大机纸曝光或电影印片光号，只动打印阶段——相机与胶片的
+  曝光、高光、阴影都不改，负片乳剂的趾部与肩部因此保持原样。
+- **点选中性点**：在打印上点一处灰或白，用 `balanceNeutral` 解出 CMY 平衡；点到被剪掉的黑或白
+  会明确报错而不是硬算。
+
+Esc 取消取样；取样态在切换照片时复位；历史里出现「打印校色」「印片光号」两个步骤名。
+这两条求解都在主机的中间语言里算，CPU 回退与 Vulkan 两条渲染路共用同一份代码。
+
+### 广色域与测光（#367）
+
+- `Stages/Exposure.h`、`Stages/Print.h`：`colourfulness` 夹到 [0,1]。广色域下负分量的饱和度不再
+  被算成负数，Vibrance 不再把极饱和色压平。
+- `Pipeline/Gpu.h`：测光改成**有符号** CIE 亮度（与 `creative_exposure`、`ToneBaseMeasurement`
+  一致），交付链**去掉线性钳位**，Display P3 之外的打印青/蓝与无胶片的广色域像素不再先被夹到 P3
+  再转 Rec.2020 / ACEScg / ACEScct / DWG。
+- `HostDeveloper+HalideGPU.swift` 同步去掉 Vulkan 主机侧的 `max(…, 0)` 地板。
+
+### Digital Reference 与 Portra 400（#365）
+
+`DigitalReferenceReceiver` 在欠曝数档时不再爆白；`Stocks/portra400.json` 按新标定整份重算。
+**该胶片的成片会变**，这是上游行为，不是移植偏差。
+
+### AOT 必须重生成
+
+`Stages/*.h` 与 `Pipeline/Gpu.h` 是编进内核的，1.17 的内核集与 1.18 的宿主侧对不上。
+本次用同样的脚本重生成到 `F:\Futo\m0\aot-windows-118`（Vulkan 变体集 + CPU 回退集）。
+
+### 两个上游提交只取代码，不取功能
+
+- **#363 Lightroom Classic 插件**：宿主安装器与 `EditorPlugin` 整文件都在 `#if os(macOS)` 内，
+  Windows 不编译。Flutter 侧的 `round_trip.dart`、`panel_session.dart`、`panel_controls.dart`
+  随上游进树，但在这台机器上不可达：`HostWindow.panelRequest()` 在 Windows runner 上返回
+  NotImplemented，隐藏会话永不启动；`roundTrips.of()` 恒为 null。**「导出到 Lightroom Classic」
+  与「全部导出到 Lightroom Classic」两个菜单项因此不加入菜单**——它们只会永远灰着。
+- **#368 Resolve 的 4K Metal 加速**：Metal 专属。移植只补上它在
+  `FotufilmTransport.cpp`、`FotufilmHalideLinux.cpp` 里新增的两个 Metal 空实现，让符号表对齐。
+
+### 汉化
+
+上游新增 23 条界面文案，本次补了其中与本次功能相关的：自动曝光、取消点选、自动曝光/校色的进度
+与范围上限提示。`round_trip` 与 `panel_session` 的文案不补——那些路径在 Windows 上不可达。
+
+顺带修掉两个会让重放失效的老问题：
+
+- 汉化器 `apply-zh.cjs` 会把 `for (final (axis, label) in const [('Warmth', '暖度')])` 这类元组的
+  **键**也翻成中文，重放后滑块 id 变成 `gradeShadows暖度`，界面静默失效。现在嵌套帧继承「这是键」
+  的保护；`check-zh.cjs` 也扩到元组形式，并在违反时以非零码退出。
+- `flutter/analysis_options.yaml` 的 `- windows/**` 原先只在工作树里，重放会丢；现已进 overlay。
+
+### 与上游的差异
+
+- **本移植不含 Lightroom 往返**：没有「导出到 Lightroom Classic」，也不处理 `.fotufilmroundtrip` 请求；
+  插件对话框仍只讲 Resolve 与 Final Cut（Windows 无宿主）。
+- 引擎产生的错误文本仍是英文（`PrintTiming.Error`、RAW 解码、导出目标路径等），与既有行为一致：
+  移植只翻译界面字面量，不拦截运行时字符串。

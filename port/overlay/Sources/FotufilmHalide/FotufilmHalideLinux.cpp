@@ -882,6 +882,12 @@ extern "C" int32_t fotufilm_transport_frame_finish(fotufilm_transport_frame *fra
     return fotufilm::transport_frame::finish(frame, deliver);
 }
 
+// Metal has no meaning on this platform; the declarations in FotufilmTransport.h still need
+// definitions, as they do beside the CUDA implementation.
+extern "C" int32_t fotufilm_transport_metal_buffers_available(void) { return 0; }
+extern "C" fotufilm_transport_frame *fotufilm_transport_frame_begin_metal(
+    uint64_t, const float *, uint64_t, int32_t, int32_t, int32_t) { return nullptr; }
+
 #if defined(FOTUFILM_HALIDE_WINDOWS_CPU)
 /// This target was compiled against the CPU kernels (tools/generate-halide-cpu-windows.ps1): the
 /// engine has a developer even where no Vulkan device answers.

@@ -153,8 +153,12 @@ for (const file of walk(LIB)) {
   for (let i = 0; i < toks.length; i++) {
     const tk = toks[i];
     if (tk.t === 'p') {
-      if (tk.v === '(') stack.push({ callee: calleeOf(toks, i), arg: 0 });
-      else if (tk.v === '{') stack.push({ callee: '', arg: 0 });
+      // A frame inherits an enclosing "these are keys" context, so a tuple inside
+      // for (final (axis, label) in const ['Warmth', ...]) keeps its key English too.
+      const outer = stack.length ? stack[stack.length - 1] : null;
+      const inherited = !!(outer && (outer.prot || outer.iterated));
+      if (tk.v === '(') stack.push({ callee: calleeOf(toks, i), arg: 0, prot: inherited });
+      else if (tk.v === '{') stack.push({ callee: '', arg: 0, prot: inherited });
       else if (tk.v === '[') {
         // an index reads a key back; a list literal does not, and must not shadow its call
         const prev = toks[i - 1];
@@ -162,7 +166,7 @@ for (const file of walk(LIB)) {
           || prev.v === ')' || prev.v === ']');
         // for (final band in const ['Shadows', ...]) builds engine keys (grade$band$axis): leave it
         const iterated = !!(prev && prev.t === 'id' && prev.v === 'const' && toks[i - 2] && toks[i - 2].v === 'in');
-        stack.push({ callee: index || iterated ? '[' : '', arg: 0, iterated });
+        stack.push({ callee: index || iterated ? '[' : '', arg: 0, iterated, prot: inherited || iterated });
       }
       else if (tk.v === ')' || tk.v === ']' || tk.v === '}') stack.pop();
       else if (tk.v === ',' && stack.length) stack[stack.length - 1].arg++;
@@ -177,7 +181,8 @@ for (const file of walk(LIB)) {
     const rule = frame ? PROTECT[frame.callee] : undefined;
     const named = toks[i - 1] && toks[i - 1].v === ':' && toks[i - 2] && toks[i - 2].t === 'id' ? toks[i - 2].v : null;
     if (rule === 'all' || (Array.isArray(rule) && rule.includes(frame.arg))
-        || (frame && frame.iterated) || (named && PROTECT_NAME.has(named))) {
+        || (frame && frame.prot) || (frame && frame.iterated)
+        || (named && PROTECT_NAME.has(named))) {
       protectedSkips++;
       const { norm } = normalize(text);
       if (map.has(norm)) keptEnglish.push(file.split(/[\\/]/).slice(-1)[0] + ': ' + JSON.stringify(text));

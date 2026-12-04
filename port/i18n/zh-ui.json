@@ -265,5 +265,12 @@
   "You're up to date": "已是最新版本",
   "Zero KB": "0 KB",
   "Video": "视频",
-  "Trichromatic Negative": "三色负片"
+  "Trichromatic Negative": "三色负片",
+  "Auto Exposure": "自动曝光",
+  "Cancel Pick": "取消点选",
+  "Click something grey or white on the print": "在相纸上点选一处灰色或白色",
+  "Auto-exposing print": "正在自动曝光打印",
+  "Print exposure reached its range limit": "打印曝光已到范围上限",
+  "Balancing print colour": "打印校色中",
+  "Print colour balance reached its range limit": "打印校色已到范围上限"
 }

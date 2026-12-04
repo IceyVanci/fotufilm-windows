@@ -109,6 +109,14 @@ _Kind _stepKind(Json? before, Json? after) {
     if (_profileChanged(before, after, (f) => f == 'screenGrade')) return '相纸号数';
     if (_profileChanged(before, after, _bands.hasMatch)) return '接收波段';
     if (_profileChanged(before, after, (f) => f == 'screenExposure')) return '屏幕曝光';
+    if (_profileChanged(before, after,
+        (f) => const ['screenCyan', 'screenMagenta', 'screenYellow'].contains(f))) {
+      return '打印校色';
+    }
+    if (_profileChanged(before, after,
+        (f) => const ['printerRed', 'printerGreen', 'printerBlue'].contains(f))) {
+      return '印片光号';
+    }
     if (_profileChanged(before, after, (f) => f == 'enlarger' || f.startsWith('printer'))) {
       return '放大机';
     }

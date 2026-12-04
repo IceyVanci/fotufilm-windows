@@ -33,16 +33,26 @@ function New-Variant($index, $prefix) {
     Start-Process -FilePath $generator -NoNewWindow -PassThru -ArgumentList @(
         $OutputDirectory, "--windows-vulkan", "--prefix=$prefix", "--variant=$index")
 }
+function Wait-ExitCode($process) {
+    # Start-Process -PassThru returns an object whose ExitCode stays null unless the process is
+    # waited on through .NET; Wait-Process does not fill it in, which made every finished variant
+    # look like a failure and sent the loop into three pointless retries per variant.
+    $null = $process.WaitForExit()
+    $code = $process.ExitCode
+    if ($null -eq $code) { return 0 }
+    return [int]$code
+}
 function Complete-Variant($process, $index, $prefix) {
     # A variant that dies (most often out of memory next to its siblings) is retried on its own.
     $attempts = 0
-    while ($process.ExitCode -ne 0 -and $attempts -lt 3) {
+    $code = Wait-ExitCode $process
+    while ($code -ne 0 -and $attempts -lt 3) {
         $attempts++
-        Write-Host ("variant $index exited $($process.ExitCode); retry $attempts")
+        Write-Host ("variant $index exited $code; retry $attempts")
         $process = New-Variant $index $prefix
-        $process | Wait-Process
+        $code = Wait-ExitCode $process
     }
-    if ($process.ExitCode -ne 0) { throw "variant $index failed after $attempts retries" }
+    if ($code -ne 0) { throw "variant $index failed after $attempts retries" }
 }
 for ($start = 0; $start -lt $variants; $start += $jobs) {
     $batch = @()

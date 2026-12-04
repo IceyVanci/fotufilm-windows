@@ -44,9 +44,28 @@ for (const f of walk(LIB)) {
   for (const m of src.matchAll(/(?:bands|axes)\s*=\s*\[([^\]]*)\]/g)) {
     if (CJK.test(m[1])) note(f, src, m.index, 'band/axis name');
   }
-  // so do the selective tool's, written inline as for (... in const [...])
-  for (const m of src.matchAll(/for \(final (?:band|axis) in const \[([^\]]*)\]/g)) {
-    if (CJK.test(m[1])) note(f, src, m.index, 'grade band/axis name');
+  // so do the selective tool's and the catalogue's grade bands, written inline as
+  // for (final band in const [['...']]) or for (final (axis, label) in const [('Warmth', '暖度')]).
+  // Keep the whole list ASCII: apply-zh.cjs protects it, and a translated key breaks the id.
+  for (const m of src.matchAll(/for \(final [^)]*?\)? in const \[/g)) {
+    const open = m.index + m[0].length - 1;
+    let depth = 0, close = src.length - 1;
+    for (let i = open; i < src.length; i++) {
+      if (src[i] === '[') depth++;
+      else if (src[i] === ']' && --depth === 0) { close = i; break; }
+    }
+    const body = src.slice(open, close + 1);
+    // A list of ('key', 'label') pairs: only the first element is read back as a key.
+    const tuples = [...body.matchAll(/\(\s*'([^'\\\n]*)'\s*,\s*'([^'\\\n]*)'\s*\)/g)];
+    if (tuples.length) {
+      for (const t of tuples) {
+        if (CJK.test(t[1])) note(f, src, m.index, 'iterated key list, first element ' + JSON.stringify(t[1]));
+      }
+    } else {
+      for (const lit of body.matchAll(/'([^'\\\n]*)'/g)) {
+        if (CJK.test(lit[1])) note(f, src, m.index, 'iterated key list ' + JSON.stringify(lit[1]));
+      }
+    }
   }
 }
 console.log('key literals that contain Chinese:', bad.length);
