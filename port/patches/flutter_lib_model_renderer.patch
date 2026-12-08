@@ -1,0 +1,179 @@
+diff --git a/flutter/lib/model/renderer.dart b/flutter/lib/model/renderer.dart
+index 03690e7..ea38579 100644
+--- a/flutter/lib/model/renderer.dart
++++ b/flutter/lib/model/renderer.dart
+@@ -18,6 +18,8 @@ import 'dart:ui' as ui;
+ 
+ import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
+ 
++import '../app/build_info.dart';
++import '../app/diag.dart';
+ import '../engine/engine.dart';
+ import '../engine/presenter.dart';
+ import 'catalogue.dart';
+@@ -76,6 +78,10 @@ class Renderer {
+   /// The longest preview develop; past it the detail layer carries the resolution.
+   static const maxPreviewEdge = 4096;
+ 
++  /// A burst of choices — films one after another, each changing the medium as well — develops
++  /// the small pictures once, for the film finally chosen.
++  static const thumbnailSettle = Duration(milliseconds: 250);
++
+   bool _running = false;
+   bool _foreground = false;
+   bool _draft = false;
+@@ -83,6 +89,9 @@ class Renderer {
+   bool _interactive = false;
+   Timer? _background;
+ 
++  /// When the edit (or the view) last changed: the film rows wait for the choices to settle.
++  DateTime _changed = DateTime.fromMillisecondsSinceEpoch(0);
++
+   /// Set while a long call (an export) has the engine: a cancel would stop it, not a develop.
+   bool holdCancel = false;
+ 
+@@ -126,6 +135,7 @@ class Renderer {
+   /// Asks for the picture to follow the edit or the view. `interactive` while a control moves.
+   void schedule({bool interactive = false}) {
+     if (off) return;
++    _changed = DateTime.now();
+     _interactive = interactive;
+     _dirty = true;
+     _background?.cancel();
+@@ -317,6 +327,14 @@ class Renderer {
+   Future<void> _runBackground() async {
+     final doc = host.active;
+     if (doc == null || _running || playing) return;
++    // The choices still arriving are developed once they settle: a film chosen while the rows
++    // develop changes the medium of every one of them, so each choice renews the whole list.
++    final left = thumbnailSettle - DateTime.now().difference(_changed);
++    if (left > Duration.zero) {
++      _background?.cancel();
++      _background = Timer(left, _runBackground);
++      return;
++    }
+     _running = true;
+     _moreShown = false;
+     try {
+@@ -364,10 +382,15 @@ class Renderer {
+   /// Each film row on screen: the photograph on that film, without grain or halation. Rows out
+   /// of view wait until they scroll in; the set is read again after each picture, so rows that
+   /// came into view meanwhile are not missed.
++  ///
++  /// A film's choice carries its medium, so it renews every row: the pictures still on their way
++  /// for the choice before are dropped, and the rows are developed once the choices settle, so a
++  /// burst of them never leaves the list half on one film and half on another.
+   Future<void> _filmThumbnails(PhotoDocument doc) async {
+     final set = doc.filmThumbnails;
+     final base = Map<String, dynamic>.of(doc.edit)..remove('stock');
+     set.renew(jsonEncode(base));
++    final generation = set.generation;
+     // '' is Normal, the row without a film. A negative is read only as a film that has a
+     // negative.
+     final negative = doc.edit['negative'] != null;
+@@ -376,12 +399,26 @@ class Renderer {
+       for (final s in host.stocks)
+         if (!negative || s['readsNegative'] == true) s['id'] as String,
+     ];
+-    while (!_stale(doc)) {
++    // The film on show first: it is the row just chosen, and the one being looked at.
++    final chosen = doc.edit['stock'] as String? ?? '';
++    final order = [
++      if (chosen.isNotEmpty && keys.contains(chosen)) chosen,
++      for (final key in keys)
++        if (key != chosen) key,
++    ];
++    final started = DateTime.now();
++    var drawn = 0, dropped = 0;
++    while (set.current(generation) && !_stale(doc)) {
+       final shown = host.shownFilmRows;
+-      final key = keys.where((k) => shown.contains(k) && !set.fresh.contains(k)).firstOrNull;
+-      if (key == null) return;
+-      await _thumbnail(doc, set, key, thumbnailEdit(doc.edit, key.isEmpty ? null : key), 160);
++      final key = order.where((k) => shown.contains(k) && !set.fresh.contains(k)).firstOrNull;
++      if (key == null) break;
++      drawn++;
++      if (!await _thumbnail(doc, set, key, thumbnailEdit(doc.edit, key.isEmpty ? null : key), 160)) {
++        dropped++;
++      }
+     }
++    _noteFilmRows(generation, set.fresh.length, drawn, dropped, chosen,
++        DateTime.now().difference(started));
+   }
+ 
+   /// Each preset row: the photograph with the preset pasted on, without grain or halation.
+@@ -390,8 +427,9 @@ class Renderer {
+     if (edits.isEmpty) return;
+     final set = doc.presetThumbnails;
+     set.renew(jsonEncode(doc.edit));
++    final generation = set.generation;
+     for (final MapEntry(:key, :value) in edits.entries) {
+-      if (_stale(doc)) return;
++      if (!set.current(generation) || _stale(doc)) return;
+       if (set.fresh.contains(key)) continue;
+       await _thumbnail(doc, set, key, thumbnailEdit(value, value['stock'] as String?), 160);
+     }
+@@ -414,8 +452,9 @@ class Renderer {
+     final detail = host.formatDetail;
+     final base = Map<String, dynamic>.of(doc.edit)..remove('format');
+     set.renew('${jsonEncode(base)}$detail');
++    final generation = set.generation;
+     for (final format in catalogue.filmFormats) {
+-      if (_stale(doc)) return;
++      if (!set.current(generation) || _stale(doc)) return;
+       final id = format['id'] as String;
+       if (set.fresh.contains(id)) continue;
+       final edit = copyEdit(doc.edit)..['format'] = id;
+@@ -425,20 +464,48 @@ class Renderer {
+     }
+   }
+ 
+-  Future<void> _thumbnail(
++  /// Develops one small picture, and keeps it only while its set still shows the edit it was
++  /// asked for: an answer that arrives for a replaced edit keeps the row waiting instead of
++  /// leaving an old picture marked current. Answers whether it was kept.
++  Future<bool> _thumbnail(
+       PhotoDocument doc, ThumbnailSet set, String key, Json edit, int maxEdge) async {
++    final generation = set.generation;
++    set.rendering.add(key);
++    host.rendered();
++    var kept = false;
+     try {
+       final answer = await engine.call('render', {
+         ..._request(doc, edit, maxEdge: maxEdge, draft: true),
+         'original': false,
+       });
+       final bytes = answer.bytes('preview');
+-      if (bytes != null) set.images[key] = await decodePng(bytes);
+-      host.rendered();
++      final image = bytes == null ? null : await decodePng(bytes);
++      if (image != null && set.current(generation)) {
++        set.images[key] = image;
++        kept = true;
++      }
+     } catch (_) {
+       // The row keeps what it showed.
++    } finally {
++      set.rendering.remove(key);
++      // A row whose develop failed is not asked for again until the next generation: the answer
++      // is kept as it is, and only the generation that asked may mark it fresh.
++      if (set.current(generation)) set.fresh.add(key);
++      host.rendered();
++    }
++    return kept;
++  }
++
++  /// One line per pass of the film rows in a diagnostics build (build.ps1 -Diagnostics), in the
++  /// runner's log beside the engine's own: what was asked for, what came back for the edit shown,
++  /// and what arrived too late to be shown.
++  void _noteFilmRows(
++      int generation, int fresh, int drawn, int dropped, String chosen, Duration took) {
++    if (kBuildDiagnostics) {
++      diagLog('fotufilm diag library: gen=$generation rows=${host.shownFilmRows.length} '
++          'drawn=$drawn dropped=$dropped fresh=$fresh ms=${took.inMilliseconds} '
++          'stock=${chosen.isEmpty ? 'none' : chosen}');
+     }
+-    set.fresh.add(key);
+   }
+ }
+ 

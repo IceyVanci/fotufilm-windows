@@ -49,6 +49,7 @@ class _PresetListState extends State<PresetList> {
               name: preset.name,
               kind: presets.kind(preset),
               thumbnail: doc?.presetThumbnails[preset.id],
+              loading: doc?.presetThumbnails.rendering.contains(preset.id) ?? false,
               selected: presets.standing(preset),
               compact: !widget.open,
               onPressed: doc == null || editor.exporting

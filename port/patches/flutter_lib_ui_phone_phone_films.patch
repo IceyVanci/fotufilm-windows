@@ -1,8 +1,8 @@
 diff --git a/flutter/lib/ui/phone/phone_films.dart b/flutter/lib/ui/phone/phone_films.dart
-index 48a4f2a..8b25d27 100644
+index 48a4f2a..e4c3767 100644
 --- a/flutter/lib/ui/phone/phone_films.dart
 +++ b/flutter/lib/ui/phone/phone_films.dart
-@@ -87,7 +87,7 @@ class _PhoneFilmsState extends State<PhoneFilms> {
+@@ -87,9 +87,10 @@ class _PhoneFilmsState extends State<PhoneFilms> {
                        editor: editor,
                        id: id ?? '',
                        child: _FilmTile(
@@ -10,4 +10,59 @@ index 48a4f2a..8b25d27 100644
 +                        name: stock?['name'] as String? ?? '正常',
                          positive: stock?['reversal'] == true,
                          thumbnail: doc?.filmThumbnails[id ?? ''] ?? doc?.importPicture,
++                        loading: doc?.filmThumbnails.rendering.contains(id ?? '') ?? false,
                          selected: id == selected,
+                         onPressed: doc == null ? null : () => editor.chooseStock(id),
+                       ),
+@@ -108,6 +109,7 @@ class _FilmTile extends StatelessWidget {
+     required this.name,
+     required this.positive,
+     required this.thumbnail,
++    required this.loading,
+     required this.selected,
+     required this.onPressed,
+   });
+@@ -115,6 +117,9 @@ class _FilmTile extends StatelessWidget {
+   final String name;
+   final bool positive, selected;
+   final ui.Image? thumbnail;
++
++  /// Whether this film's own picture is on its way, ringed until it arrives.
++  final bool loading;
+   final VoidCallback? onPressed;
+ 
+   @override
+@@ -130,17 +135,22 @@ class _FilmTile extends StatelessWidget {
+         behavior: HitTestBehavior.opaque,
+         onTap: onPressed,
+         child: Column(children: [
+-          ClipRRect(
+-            // The corners round by about a fifth of the side.
+-            borderRadius: BorderRadius.circular(side * .226),
+-            child: Container(
+-              width: side,
+-              height: side,
+-              color: const Color(0x14FFFFFF),
+-              child: thumbnail != null
+-                  ? EnginePicture(thumbnail!, fit: BoxFit.cover)
+-                  : const Center(child: AppIcon('film', size: 22, color: Color(0xFF8D9097))),
+-            ),
++          SizedBox(
++            width: side,
++            height: side,
++            child: Stack(fit: StackFit.expand, children: [
++              ClipRRect(
++                // The corners round by about a fifth of the side.
++                borderRadius: BorderRadius.circular(side * .226),
++                child: Container(
++                  color: const Color(0x14FFFFFF),
++                  child: thumbnail != null
++                      ? EnginePicture(thumbnail!, fit: BoxFit.cover)
++                      : const Center(child: AppIcon('film', size: 22, color: Color(0xFF8D9097))),
++                ),
++              ),
++              if (loading) DevelopingRing(radius: side * .226),
++            ]),
+           ),
+           const SizedBox(height: 6),
+           Text(name.toUpperCase(),

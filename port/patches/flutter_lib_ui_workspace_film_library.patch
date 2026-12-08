@@ -1,8 +1,19 @@
 diff --git a/flutter/lib/ui/workspace/film_library.dart b/flutter/lib/ui/workspace/film_library.dart
-index 70ce561..ac71090 100644
+index 70ce561..b7e1a8a 100644
 --- a/flutter/lib/ui/workspace/film_library.dart
 +++ b/flutter/lib/ui/workspace/film_library.dart
-@@ -70,7 +70,7 @@ class _FilmLibraryState extends State<FilmLibrary> {
+@@ -57,6 +57,10 @@ class _FilmLibraryState extends State<FilmLibrary> {
+   Widget build(BuildContext context) {
+     final editor = widget.editor;
+     final open = editor.filmOpen;
++    final doc = editor.active;
++    // The rows shown develop their own pictures one at a time: the list says so meanwhile.
++    final developing = doc != null &&
++        (editor.presetsTab ? doc.presetThumbnails.updating : doc.filmThumbnails.updating);
+     return ColoredBox(
+       color: Palette.of(context).panel,
+       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+@@ -70,7 +74,7 @@ class _FilmLibraryState extends State<FilmLibrary> {
                  if (open) ...[
                    Expanded(
                      child: SegmentedControl<bool>(
@@ -11,7 +22,7 @@ index 70ce561..ac71090 100644
                        selected: editor.presetsTab,
                        onChanged: (presets) {
                          // Each tab keeps its own search.
-@@ -94,7 +94,7 @@ class _FilmLibraryState extends State<FilmLibrary> {
+@@ -94,7 +98,7 @@ class _FilmLibraryState extends State<FilmLibrary> {
                Expanded(
                  child: _SearchField(
                    controller: _search,
@@ -20,7 +31,34 @@ index 70ce561..ac71090 100644
                    onChanged: editor.presetsTab ? editor.presets.setSearch : editor.setSearch,
                  ),
                ),
-@@ -125,7 +125,7 @@ class _FilmLibraryState extends State<FilmLibrary> {
+@@ -102,7 +106,7 @@ class _FilmLibraryState extends State<FilmLibrary> {
+                 const SizedBox(width: 4),
+                 QuietButton(
+                   icon: 'plus',
+-                  tooltip: 'Save Preset…',
++                  tooltip: '保存预设…',
+                   onPressed:
+                       editor.active == null ? null : () => showSavePresetDialog(context, editor),
+                 ),
+@@ -117,7 +121,16 @@ class _FilmLibraryState extends State<FilmLibrary> {
+               ],
+             ]),
+           ),
+-        Expanded(child: editor.presetsTab ? PresetList(editor: editor, open: open) : _list(open)),
++        Expanded(
++          child: Stack(children: [
++            Positioned.fill(
++                child: editor.presetsTab
++                    ? PresetList(editor: editor, open: open)
++                    : _list(open)),
++            if (developing)
++              const Positioned(top: 0, left: 0, right: 0, child: _DevelopingPill()),
++          ]),
++        ),
+       ]),
+     );
+   }
+@@ -125,7 +138,7 @@ class _FilmLibraryState extends State<FilmLibrary> {
    Widget _list(bool open) {
      final editor = widget.editor;
      final films = libraryFilms(widget.editor);
@@ -29,7 +67,7 @@ index 70ce561..ac71090 100644
      final selected = editor.edit['stock'] as String?;
      final doc = editor.active;
      // Beside the picture there is the height for the list.
-@@ -148,8 +148,8 @@ class _FilmLibraryState extends State<FilmLibrary> {
+@@ -148,9 +161,10 @@ class _FilmLibraryState extends State<FilmLibrary> {
                editor: editor,
                id: id ?? '',
                child: StockRow(
@@ -38,18 +76,64 @@ index 70ce561..ac71090 100644
 +              name: stock?['name'] as String? ?? '正常',
 +              kind: stock == null ? '无胶片' : '胶片',
                thumbnail: doc?.filmThumbnails[id ?? ''] ?? doc?.importPicture,
++              loading: doc?.filmThumbnails.rendering.contains(id ?? '') ?? false,
                selected: id == selected,
                compact: !open,
-@@ -194,7 +194,7 @@ class _FilmLibraryState extends State<FilmLibrary> {
+               onPressed: doc == null ? null : () => editor.chooseStock(id),
+@@ -194,8 +208,9 @@ class _FilmLibraryState extends State<FilmLibrary> {
              editor: editor,
              id: id ?? '',
              child: StripTile(
 -              name: stock?['name'] as String? ?? 'Normal',
 +              name: stock?['name'] as String? ?? '正常',
                thumbnail: doc?.filmThumbnails[id ?? ''] ?? doc?.importPicture,
++              loading: doc?.filmThumbnails.rendering.contains(id ?? '') ?? false,
                selected: id == selected,
                onPressed: doc == null ? null : () => editor.chooseStock(id),
-@@ -314,11 +314,11 @@ class _FilmTypePickerState extends State<_FilmTypePicker> with PointerTint {
+             ),
+@@ -212,12 +227,16 @@ class StripTile extends StatelessWidget {
+     super.key,
+     required this.name,
+     required this.thumbnail,
++    required this.loading,
+     required this.selected,
+     required this.onPressed,
+   });
+ 
+   final String name;
+   final ui.Image? thumbnail;
++
++  /// Whether this film's own picture is on its way, ringed until it arrives.
++  final bool loading;
+   final bool selected;
+   final VoidCallback? onPressed;
+ 
+@@ -242,14 +261,17 @@ class StripTile extends StatelessWidget {
+                   color: selected ? palette.accent : const Color(0x00000000), width: 2),
+             ),
+             padding: const EdgeInsets.all(2),
+-            child: ClipRRect(
+-              borderRadius: BorderRadius.circular(4),
+-              child: SizedBox.expand(
+-                child: thumbnail != null
+-                    ? EnginePicture(thumbnail!, fit: BoxFit.cover)
+-                    : const Center(child: AppIcon('film', size: 18, color: Color(0xFF8D9097))),
++            child: Stack(fit: StackFit.expand, children: [
++              ClipRRect(
++                borderRadius: BorderRadius.circular(4),
++                child: SizedBox.expand(
++                  child: thumbnail != null
++                      ? EnginePicture(thumbnail!, fit: BoxFit.cover)
++                      : const Center(child: AppIcon('film', size: 18, color: Color(0xFF8D9097))),
++                ),
+               ),
+-            ),
++              if (loading) const DevelopingRing(radius: 4),
++            ]),
+           ),
+           const SizedBox(height: 4),
+           Text(name,
+@@ -314,11 +336,11 @@ class _FilmTypePickerState extends State<_FilmTypePicker> with PointerTint {
      final palette = Palette.of(context);
      final filtered = widget.selected != FilmType.all;
      return HoverTip(
@@ -63,3 +147,102 @@ index 70ce561..ac71090 100644
            value: widget.selected.title,
            onTap: () => showMenu(anchor, alignEnd: true, width: 170, [
              for (final type in widget.types)
+@@ -375,6 +397,7 @@ class StockRow extends StatefulWidget {
+     required this.selected,
+     required this.compact,
+     required this.onPressed,
++    this.loading = false,
+   });
+ 
+   final String name, kind;
+@@ -382,6 +405,9 @@ class StockRow extends StatefulWidget {
+   final bool selected, compact;
+   final VoidCallback? onPressed;
+ 
++  /// Whether this row's own picture is on its way, ringed until it arrives.
++  final bool loading;
++
+   @override
+   State<StockRow> createState() => _StockRowState();
+ }
+@@ -407,17 +433,22 @@ class _StockRowState extends State<StockRow> with PointerTint {
+           borderRadius: BorderRadius.circular(6),
+         ),
+         child: Row(children: [
+-          Container(
++          SizedBox(
+             width: thumb.width,
+             height: thumb.height,
+-            decoration: BoxDecoration(
+-              color: palette.dark ? const Color(0x08FFFFFF) : const Color(0x07000000),
+-              borderRadius: BorderRadius.circular(3),
+-            ),
+-            clipBehavior: Clip.antiAlias,
+-            child: widget.thumbnail != null
+-                ? EnginePicture(widget.thumbnail!, fit: BoxFit.contain)
+-                : const Center(child: AppIcon('film', size: 18, color: Color(0xFF8D9097))),
++            child: Stack(fit: StackFit.expand, children: [
++              Container(
++                decoration: BoxDecoration(
++                  color: palette.dark ? const Color(0x08FFFFFF) : const Color(0x07000000),
++                  borderRadius: BorderRadius.circular(3),
++                ),
++                clipBehavior: Clip.antiAlias,
++                child: widget.thumbnail != null
++                    ? EnginePicture(widget.thumbnail!, fit: BoxFit.contain)
++                    : const Center(child: AppIcon('film', size: 18, color: Color(0xFF8D9097))),
++              ),
++              if (widget.loading) const DevelopingRing(),
++            ]),
+           ),
+           if (!widget.compact) ...[
+             const SizedBox(width: 8),
+@@ -440,6 +471,48 @@ class _StockRowState extends State<StockRow> with PointerTint {
+   }
+ }
+ 
++/// Over a row's picture while its own develop is on its way. A ring, not a turning indicator: a
++/// burst of choices renews the rows often, and an animation would flicker the list.
++class DevelopingRing extends StatelessWidget {
++  const DevelopingRing({super.key, this.radius = 3});
++  final double radius;
++
++  @override
++  Widget build(BuildContext context) =>
++      IgnorePointer(child: DecoratedBox(
++        decoration: BoxDecoration(
++          borderRadius: BorderRadius.circular(radius),
++          border: Border.all(color: Palette.of(context).accent.withValues(alpha: .5), width: 1.5),
++        ),
++      ));
++}
++
++/// Over the list while its rows are being developed: their pictures arrive one at a time.
++class _DevelopingPill extends StatelessWidget {
++  const _DevelopingPill();
++
++  @override
++  Widget build(BuildContext context) {
++    final palette = Palette.of(context);
++    // At the top right of the list: over the end of the first row rather than over its name.
++    return IgnorePointer(
++      child: Align(
++        alignment: Alignment.topRight,
++        child: Container(
++          margin: const EdgeInsets.only(top: 4, right: 6),
++          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
++          decoration: BoxDecoration(
++            color: palette.gray800.withValues(alpha: .92),
++            borderRadius: BorderRadius.circular(Metrics.control / 2),
++          ),
++          child: Text('生成预览中…',
++              style: editorText(context, size: TextSizes.caption, color: palette.muted)),
++        ),
++      ),
++    );
++  }
++}
++
+ /// Tells the editor while a film row is on screen, so only shown rows develop their pictures.
+ class ShownFilmRow extends StatefulWidget {
+   const ShownFilmRow({super.key, required this.editor, required this.id, required this.child});

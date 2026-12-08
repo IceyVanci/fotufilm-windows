@@ -1,5 +1,5 @@
 diff --git a/flutter/lib/model/document.dart b/flutter/lib/model/document.dart
-index ed33f55..5da07a6 100644
+index ed33f55..01dc648 100644
 --- a/flutter/lib/model/document.dart
 +++ b/flutter/lib/model/document.dart
 @@ -61,7 +61,8 @@ class PhotoDocument {
@@ -12,3 +12,33 @@ index ed33f55..5da07a6 100644
  
    /// The camera's frame as a film format, where the file records it (the import's `sensor`).
    String? get sensorGauge => (descriptor['sensor'] as Map?)?['gauge'] as String?;
+@@ -109,12 +110,29 @@ class ThumbnailSet {
+   final Set<String> fresh = {};
+   String? signature;
+ 
++  /// Which generation `signature` is. A picture asked for under an older one is dropped rather
++  /// than kept, so a row developing while the edit changes cannot leave an old picture marked
++  /// current — the rows of a film library would then show one film in some and another in the
++  /// rest.
++  int generation = 0;
++
++  /// The pictures being developed for `signature` now, so their rows can mark themselves.
++  final Set<String> rendering = {};
++
++  /// Whether any picture is being developed for the current signature.
++  bool get updating => rendering.isNotEmpty;
++
+   /// Starts a new generation: the old pictures stay until replaced.
+   void renew(String next) {
+     if (signature == next) return;
+     signature = next;
++    generation++;
+     fresh.clear();
++    rendering.clear();
+   }
+ 
++  /// Whether `gen` is still the generation shown: an answer for an older edit is not shown.
++  bool current(int gen) => generation == gen;
++
+   ui.Image? operator [](String key) => images[key];
+ }
