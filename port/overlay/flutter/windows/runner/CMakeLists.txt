@@ -11,6 +11,7 @@ add_executable(${BINARY_NAME} WIN32
   "main.cpp"
   "utils.cpp"
   "win32_window.cpp"
+  "diag.cpp"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
   "Runner.rc"
   "runner.exe.manifest"
@@ -35,6 +36,17 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
 target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
+
+# Diagnostics: build.ps1 stamps diag_build.h before every build, and the log file reads its own
+# version resource. A release build leaves the header at 0 and links nothing extra.
+set(DIAG_HEADER "${CMAKE_CURRENT_SOURCE_DIR}/diag_build.h")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${DIAG_HEADER}")
+if(EXISTS "${DIAG_HEADER}")
+  file(READ "${DIAG_HEADER}" DIAG_HEADER_TEXT)
+  if(DIAG_HEADER_TEXT MATCHES "FOTUFILM_DIAGNOSTICS 1")
+    target_link_libraries(${BINARY_NAME} PRIVATE "version.lib")
+  endif()
+endif()
 
 # Run the Flutter tool portions of the build. This must not be removed.
 add_dependencies(${BINARY_NAME} flutter_assemble)

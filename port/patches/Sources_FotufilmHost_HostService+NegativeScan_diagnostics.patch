@@ -1,0 +1,54 @@
+diff --git a/Sources/FotufilmHost/HostService+NegativeScan.swift b/Sources/FotufilmHost/HostService+NegativeScan.swift
+index 0000000..1111111 100644
+--- a/Sources/FotufilmHost/HostService+NegativeScan.swift
++++ b/Sources/FotufilmHost/HostService+NegativeScan.swift
+@@ -254,6 +254,21 @@ extension HostService {
+             "reading": WebNativeEdit.Negative.currentReading,
+             "camera": Self.readCamera(source),
+         ]
++        #if FOTUFILM_DIAGNOSTICS
++        // The diagnostics build records what the import decided: the scan's size, the camera and
++        // reading it opens as, and the films the base looks like with their likelihoods.
++        let suggested = (descriptor["negative"] as? [String: Any])?["suggestions"] as? [[String: Any]]
++        let ranked = (suggested ?? []).map { entry -> String in
++            let films = (entry["films"] as? [[String: Any]])?.compactMap { $0["id"] as? String } ?? []
++            let likelihood = (entry["likelihood"] as? NSNumber)?.doubleValue ?? 0
++            return String(format: "%@:%.3f", films.first ?? "?", likelihood)
++        }.joined(separator: " ")
++        DiagnosticsLog.write(String(format:
++            "fotufilm diag negative: file=%@ size=%dx%d reading=%d camera=%@ suggestions=[%@]\n",
++            url.lastPathComponent, image.width, image.height,
++            WebNativeEdit.Negative.currentReading,
++            Self.readCamera(source)["id"] as? String ?? "none", ranked))
++        #endif
+         return try answer(descriptor, images: ["preview": previewPNG(image)])
+     }
+ 
+@@ -313,6 +328,27 @@ extension HostService {
+         // What this frame measures for its roll, kept from the reading above.
+         let (read, flare, _, measure) = try scan.measure(key, border: border, light: light,
+                                                       negative: reading, preview: preview)
++        #if FOTUFILM_DIAGNOSTICS
++        // What the reading divides by and measures: the clear film (sampled, the roll's, or
++        // estimated), the stray light taken off, the frame's densest end and mid-tones, and the way
++        // this edit reads the scan. A colour that comes out wrong is decided here.
++        let dense = measure.denseEnd.map {
++            String(format: "[%.5f, %.5f, %.5f]", Double($0.x), Double($0.y), Double($0.z))
++        } ?? "none"
++        let midtone = measure.midtone.map {
++            String(format: "[%.5f, %.5f, %.5f]", Double($0.x), Double($0.y), Double($0.z))
++        } ?? "none"
++        DiagnosticsLog.write(String(format:
++            "fotufilm diag reading: film=%@ scan=%dx%d border=[%.5f, %.5f, %.5f] "
++                + "clear=[%.5f, %.5f, %.5f] flare=[%.5f, %.5f, %.5f] dense=%@ midtone=%@ "
++                + "model=%@ light=%@ reading=%d crop=%@\n",
++            stock?.name ?? "none", image.width, image.height,
++            Double(border[0]), Double(border[1]), Double(border[2]),
++            Double(own[0]), Double(own[1]), Double(own[2]),
++            Double(flare.x), Double(flare.y), Double(flare.z), dense, midtone,
++            String(reading.readsModel), light ?? "none",
++            WebNativeEdit.Negative.currentReading, String(describing: framing.crop)))
++        #endif
+         prepared.negativeMeasure = [
+             "border": (0..<3).map { Double(read[$0]) },
+             // Its own clear film, for its roll's colour of it, where a roll shares one.

@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <string>
 
+#include "diag.h"
 #include "flutter_window.h"
 #include "resource.h"
 #include "utils.h"
@@ -84,6 +85,7 @@ LONG WINAPI RecordCrash(EXCEPTION_POINTERS *info) {
     }
     ::CloseHandle(file);
   }
+  diag::NoteWide(line);
   return EXCEPTION_CONTINUE_SEARCH;
 }
 
@@ -165,8 +167,13 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     CreateAndAttachConsole();
   }
 
+  // A diagnostics build copies everything the process prints into its log from here on; a release
+  // build compiles this to nothing.
+  diag::Start();
+
   if (!CpuSupportsAvx2()) {
     TellCpuUnsupported();
+    diag::Shutdown();
     return EXIT_FAILURE;
   }
 
@@ -191,6 +198,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // Escaped rather than literal: MSVC reads a BOM-less source in the system code page, so the
   // Chinese characters came out as mojibake in the title bar.
   if (!window.Create(L"Fotufilm \u80F6\u7247\u6697\u623F", origin, size)) {
+    diag::Shutdown();
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);
@@ -202,5 +210,6 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   }
 
   ::CoUninitialize();
+  diag::Shutdown();
   return EXIT_SUCCESS;
 }
