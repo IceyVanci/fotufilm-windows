@@ -1,8 +1,6 @@
-diff --git a/flutter/lib/model/photo_library.dart b/flutter/lib/model/photo_library.dart
-index aa73dfd..2c128d5 100644
 --- a/flutter/lib/model/photo_library.dart
 +++ b/flutter/lib/model/photo_library.dart
-@@ -12,6 +12,12 @@ import 'host_thumbnails.dart';
+@@ -12,6 +12,12 @@
  import 'library_files.dart';
  import 'library_model.dart';
  
@@ -15,7 +13,7 @@ index aa73dfd..2c128d5 100644
  /// A folder in the library and what was read from it.
  class LibraryFolder {
    LibraryFolder({
-@@ -25,7 +31,7 @@ class LibraryFolder {
+@@ -25,7 +31,7 @@
    factory LibraryFolder.fromJson(Json json) => LibraryFolder(
          id: json['id'] as String,
          path: json['path'] as String,
@@ -24,7 +22,7 @@ index aa73dfd..2c128d5 100644
          added: (json['added'] as num?)?.toInt() ?? 0,
          negative: json['negative'] == true,
        );
-@@ -152,7 +158,8 @@ class PhotoLibrary extends ChangeNotifier {
+@@ -164,7 +170,8 @@
                if (item is Map) (item['id'] as String, item['path'] as String),
            ];
      for (final (id, root) in roots) {
@@ -34,7 +32,7 @@ index aa73dfd..2c128d5 100644
      }
      return null;
    }
-@@ -211,7 +218,11 @@ class PhotoLibrary extends ChangeNotifier {
+@@ -223,7 +230,11 @@
    /// Adds the folder at `path` (`chooseFolder`) and answers its id. A folder
    /// already in the library is read again, or becomes a negatives folder when added as one.
    String? addFolder(String path, {bool negative = false}) {
@@ -47,7 +45,7 @@ index aa73dfd..2c128d5 100644
      if (!isFolder(normal)) {
        _set(() => error = 'The folder could not be opened.');
        return null;
-@@ -229,7 +240,7 @@ class PhotoLibrary extends ChangeNotifier {
+@@ -241,7 +252,7 @@
      final folder = LibraryFolder(
        id: '${now.toRadixString(36)}-${normal.hashCode.toUnsigned(32).toRadixString(36)}',
        path: normal,
@@ -56,7 +54,7 @@ index aa73dfd..2c128d5 100644
        added: now,
        negative: negative,
      );
-@@ -288,20 +299,22 @@ class PhotoLibrary extends ChangeNotifier {
+@@ -300,20 +311,22 @@
      try {
        path = renameFile(file, name);
      } catch (e) {
@@ -83,7 +81,7 @@ index aa73dfd..2c128d5 100644
                    size: p.size,
                    modified: p.modified,
                    negative: p.negative)
-@@ -335,9 +348,14 @@ class PhotoLibrary extends ChangeNotifier {
+@@ -348,9 +361,14 @@
    /// Moves files to the Trash, in library folders or not; answers the paths that went.
    Future<Set<String>> trashFiles(List<String> files) async {
      final gone = (await HostWindow.trash(files)).toSet();
@@ -100,10 +98,10 @@ index aa73dfd..2c128d5 100644
        }
      }
      final removed = {for (final f in gone) ?keyOf(f)};
-@@ -347,7 +365,7 @@ class PhotoLibrary extends ChangeNotifier {
-       _saveRecords();
+@@ -361,7 +379,7 @@
      }
      gone.forEach(thumbnails.forget);
+     gone.forEach(editor.strip.frames.forget);
 -    final failed = [for (final f in files) if (!gone.contains(f)) f.split('/').last];
 +    final failed = [for (final f in files) if (!gone.contains(f)) pathName(f)];
      if (failed.isNotEmpty) {

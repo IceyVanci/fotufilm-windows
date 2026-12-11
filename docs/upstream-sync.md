@@ -20,9 +20,10 @@ scripts\build.ps1 -Source work\1.15 -Version 1.15
 
 - **1.15**：上游 6 个提交、32 改 56 增，移植层第一次落地。
 - **1.16**：上游 7 个提交、65 个文件、+4962 / −2053。9 个新文件全是手机画廊，与 Windows 无关；**`Sources/FotofilmHalide/`、控件目录、`Package.swift`、AOT 生成器全部零改动**，所以 AOT 核与桥接槽位都不用重生成。12 个冲突文件里 11 个的差异只是中文换英文，按规矩② 移出 overlay 即可，真正要人脑合并的只有 `host_window.dart`。
+- **1.19**：上游 13 个提交、230 个文件、+59955 / −710。三项连锁：① `Stages/Exposure.h` 与 `Sampling.h` 的曝光 LUT 改成 3 个画面分区 × 11 档亮度，**全部 AOT 核作废**；② 两个补丁（`expose_panel`、`negative_panel`）本来就是纯汉化，删掉补丁、把词条交给重写器就行；③ 上游重写了负片读数（`NegativeScanDenoise`、`ReflectancePriorTable`、`PlainNegativeScanModel` 等 2700 行），新增 137 条界面文案。Vogel 引擎只有 Metal 与 WebGPU 后端，`Package.swift` 只对 macOS 声明目标，移植保持 v1.18 的清单即可。
 - **1.17**：上游 11 个提交、271 个文件、+35555 / −17895，是 1.16 的六倍多。三项连锁成本：① 引擎配置布局新增 19 个槽（含 `SCAN_BALANCE` 3×65），**全部 AOT 核作废**；② `aot-variants.json` 的变体表 46 → 52；③ 上游升到 Flutter 3.50 / Dart 3.14，`ListView.cacheExtent` 换成 `scrollCacheExtent`、Material 拆成 `package:material_ui`，**不升 SDK 就得把这些 API 改回去**。好消息是新增的 13 个 `Sources/` 文件全部不含 Apple-only 依赖，`Package.swift` 依然零改动。18 个 overlay 与 13 个补丁目标被上游改到，全部靠三方合并吸收。
 
-每次都要额外付的：重放只产出**源码树**，不产出构建前置物。构建前必须先 `flutter pub get`，再跑 `flutter/tool/prepare.ps1`（生成 215 个字形与 `controls.json`），这两步要在**提权**会话里做，因为插件要建符号链接。1.17 起 SDK 与 pub 都走中国镜像（`FLUTTER_STORAGE_BASE_URL` / `PUB_HOSTED_URL`），`pub get` 不必再 `--offline`。
+每次都要额外付的：重放只产出**源码树**，不产出构建前置物。构建前必须先 `flutter pub get`，再跑 `flutter/tool/prepare.ps1`（生成 215 个字形与 `controls.json`）。`pub get` 会为插件建符号链接，本机开发者模式对 `CreateSymbolicLink` 不生效（错误 1314），提权也不必：先用 `cmd /c mklink /J` 在 `windows/flutter/ephemeral/.plugin_symlinks` 与 `linux/flutter/ephemeral/.plugin_symlinks` 下按 `.flutter-plugins-dependencies` 建好目录联接，`flutter build` 检查的是「链接存在且目标一致」，目录联接同样通过，于是不再尝试建符号链接。1.17 起 SDK 与 pub 都走中国镜像（`FLUTTER_STORAGE_BASE_URL` / `PUB_HOSTED_URL`），`pub get` 不必再 `--offline`。
 
 AOT 生成不要在 harness 的前台/后台任务里跑：任务会随会话重启被杀。用 `tools\aot-117-resume.ps1`，它以 `.lib` 是否存在决定跳过，杀掉也能续跑。
 

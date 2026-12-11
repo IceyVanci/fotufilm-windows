@@ -32,6 +32,9 @@ struct HostPlatform {
     var frames: HostFrameCompositor?
     /// Develops on a GPU; the portable Halide CPU developer is used without one.
     var developer: HostDeveloper?
+    /// Vogel GPU developer, selectable at runtime in Settings with no silent fallback. The Windows
+    /// port ships no Vogel engine, so this stays nil and the picker offers Halide alone.
+    var vogelDeveloper: HostDeveloper?
     /// Whether this build carries the portable CPU developer's kernels, so the engine still
     /// develops where no device answers (the Windows port's CPU fallback).
     var portableDeveloper = false
@@ -93,6 +96,14 @@ struct HostPlatform {
         // Typed beforehand: inside the heterogeneous literal, the optional chain and `??` are
         // past what Swift 6.2's type checker solves on Linux.
         let imageExportTypes: [String] = encoder.map { $0.types.sorted() + [CineonDPX.mimeType] } ?? []
+        // What the editor may offer as render engines: Vogel is left out of a build without it.
+        var renderEngines: [[String: String]] = [
+            ["id": HostRenderEngine.halide.rawValue,
+             "label": developer != nil ? "Halide (Vulkan)" : "Halide (CPU)"],
+        ]
+        if vogelDeveloper != nil {
+            renderEngines.append(["id": HostRenderEngine.vogel.rawValue, "label": "Vogel (Metal, Beta)"])
+        }
         return [
             "importPath": decoder != nil,
             "thumbnails": thumbnails != nil,
@@ -123,6 +134,7 @@ struct HostPlatform {
             // editor's plug-ins dialog; their state is asked for with `plugins`.
             "plugins": plugins?.catalogue.map { ["id": $0.id, "name": $0.name] } ?? [],
             "filmPacks": filmPacks != nil,
+            "renderEngines": renderEngines,
         ].merging(previewBudget) { current, _ in current }
     }
 }

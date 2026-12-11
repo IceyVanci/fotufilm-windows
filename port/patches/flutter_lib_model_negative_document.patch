@@ -1,0 +1,15 @@
+--- a/flutter/lib/model/negative_document.dart
++++ b/flutter/lib/model/negative_document.dart
+@@ -225,8 +225,10 @@
+ 
+ /// The roll a photograph at `path` belongs to: its directory, or null for one known by name only.
+ String? rollOf(String? path) {
+-  final slash = path?.lastIndexOf('/') ?? -1;
+-  return slash < 0 ? null : path!.substring(0, slash);
++  if (path == null) return null;
++  // A picked photo's path is the platform's, so accept either separator; a library row's is '/'.
++  final cut = path.lastIndexOf(RegExp(r'[\\/]'));
++  return cut < 0 ? null : path.substring(0, cut);
+ }
+ 
+ /// The indices of `paths` on the roll of `active`, `active` among them, in order: the others must

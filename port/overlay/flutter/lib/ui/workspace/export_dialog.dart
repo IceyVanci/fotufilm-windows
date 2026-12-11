@@ -11,13 +11,16 @@ import '../theme/theme.dart';
 import 'dialogs.dart';
 import 'video_controls.dart' show videoLabel;
 
-void showExportDialog(BuildContext context, EditorModel editor) =>
-    showModal(context, (close) => ExportDialog(editor: editor, onClose: close));
+void showExportDialog(BuildContext context, EditorModel editor, {List<PhotoFile>? files}) =>
+    showModal(context, (close) => ExportDialog(editor: editor, onClose: close, files: files));
 
 class ExportDialog extends StatefulWidget {
-  const ExportDialog({super.key, required this.editor, required this.onClose});
+  const ExportDialog({super.key, required this.editor, required this.onClose, this.files});
   final EditorModel editor;
   final VoidCallback onClose;
+
+  /// The photos to export in place of the strip's: the ones chosen in the library.
+  final List<PhotoFile>? files;
 
   @override
   State<ExportDialog> createState() => _ExportDialogState();
@@ -41,7 +44,8 @@ class _ExportDialogState extends State<ExportDialog> {
   /// where the editor waits for it.
   Future<void> _export(bool batch) async {
     final saved = batch
-        ? await exporter.exportAll(onStarted: _close)
+        ? await exporter.exportAll(onStarted: _close, files: widget.files,
+            cancelled: () => !mounted)
         : await exporter.exportPhoto(onStarted: _close);
     if (saved != null) _close();
   }
@@ -55,13 +59,14 @@ class _ExportDialogState extends State<ExportDialog> {
 
   Widget _build(BuildContext context, Widget? _) {
     final doc = editor.active;
-    if (doc == null) return const SizedBox.shrink();
-    if (doc.isMovie) return _buildMovie(context, doc);
+    final files = widget.files;
+    if (doc == null && files == null) return const SizedBox.shrink();
+    if (files == null && doc != null && doc.isMovie) return _buildMovie(context, doc);
     final x = exporter;
     final exporting = editor.exporting;
-    final count = x.batchCount;
-    final batch = count > 1 && _scope == 'all';
-    final originalAvailable = !batch && x.originalAvailable(doc);
+    final count = files == null ? x.batchCount : x.filesCount(files);
+    final batch = files != null || (count > 1 && _scope == 'all');
+    final originalAvailable = !batch && doc != null && x.originalAvailable(doc);
     // A photograph with no camera RAW behind it has no original to export.
     if (x.type == originalType && !originalAvailable) x.type = x.types.first.$1;
     // DPX is one Cineon Log photograph's scan: not offered for a batch, or once the medium changes.
@@ -78,7 +83,7 @@ class _ExportDialogState extends State<ExportDialog> {
     final hdrOffered = batch ? x.batchHDR : x.options?.hdr == true;
     final hdr = x.type == 'image/heic' && hdrOffered && x.hdr;
     final last = x.last;
-    final delivered = x.delivered(doc);
+    final delivered = doc == null ? null : x.delivered(doc);
     final metadata = x.options?.metadata;
     final palette = Palette.of(context);
 
@@ -96,7 +101,8 @@ class _ExportDialogState extends State<ExportDialog> {
                       ? '导出 $count 张照片'
                       : '导出',
           variant: ButtonVariant.accent,
-          onPressed: exporting || (!original && unavailable.contains(sizeId))
+          onPressed: exporting || (files != null && count == 0) ||
+                  (!original && unavailable.contains(sizeId))
               ? null
               : () => _export(batch),
         ),
@@ -108,7 +114,7 @@ class _ExportDialogState extends State<ExportDialog> {
           child: Opacity(
             opacity: exporting ? .45 : 1,
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              if (count > 1)
+              if (count > 1 && files == null)
                 _SelectRow('导出', PickerField<String>(
                   value: _scope,
                   options: [
@@ -174,7 +180,7 @@ class _ExportDialogState extends State<ExportDialog> {
                     child: SwitchRow(label: 'HDR', value: x.hdr, onChanged: (v) => x.hdr = v),
                   ),
                 // The desktop engine writes Display P3, and a Cineon Log scan printing density.
-                _Detail('${batch ? '$count photos' : '${delivered.width} × ${delivered.height} '
+                _Detail('${batch ? '$count photos' : '${delivered!.width} × ${delivered!.height} '
                     'pixels'} · '
                     '${dpx ? 'Cineon log · 10-bit' : 'Display P3 · '
                         '${x.type == 'image/tiff' ? '16-bit' : hdr ? 'HDR' : '8-bit'}'}'),

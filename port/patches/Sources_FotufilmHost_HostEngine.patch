@@ -1,10 +1,8 @@
-diff --git a/Sources/FotufilmHost/HostEngine.swift b/Sources/FotufilmHost/HostEngine.swift
-index 505a977..4f901d1 100644
 --- a/Sources/FotufilmHost/HostEngine.swift
 +++ b/Sources/FotufilmHost/HostEngine.swift
-@@ -229,7 +229,13 @@ public final class HostEngine {
+@@ -344,7 +344,13 @@
          } else if FotufilmEngine.isHalideBackendAvailable {
-             developer = HalideCPUDeveloper()
+             halideDeveloper = HalideCPUDeveloper()
          } else {
 +            #if os(Windows)
 +            // Windows has no CPU developer: without a Vulkan device there is no engine at all,
@@ -14,5 +12,5 @@ index 505a977..4f901d1 100644
              throw Failure(description: "The Halide engine is not linked into this build.")
 +            #endif
          }
-         HostFilmPacks.publish(filmPacks)
-         loadedStocks = FilmStock.presets
+         vogelDeveloper = HostPlatform.current.vogelDeveloper
+         if let envEngine = ProcessInfo.processInfo.environment["FOTUFILM_RENDER_ENGINE"]?.lowercased(),

@@ -1,8 +1,6 @@
-diff --git a/Sources/FotufilmHost/HostService+NegativeScan.swift b/Sources/FotufilmHost/HostService+NegativeScan.swift
-index 0000000..1111111 100644
 --- a/Sources/FotufilmHost/HostService+NegativeScan.swift
 +++ b/Sources/FotufilmHost/HostService+NegativeScan.swift
-@@ -254,6 +254,21 @@ extension HostService {
+@@ -265,6 +265,21 @@
              "reading": WebNativeEdit.Negative.currentReading,
              "camera": Self.readCamera(source),
          ]
@@ -16,39 +14,41 @@ index 0000000..1111111 100644
 +            return String(format: "%@:%.3f", films.first ?? "?", likelihood)
 +        }.joined(separator: " ")
 +        DiagnosticsLog.write(String(format:
-+            "fotufilm diag negative: file=%@ size=%dx%d reading=%d camera=%@ suggestions=[%@]\n",
-+            url.lastPathComponent, image.width, image.height,
++            "fotufilm diag negative: file=%@ size=%dx%d proxy=%d reading=%d camera=%@ suggestions=[%@]\n",
++            url.lastPathComponent, image.width, image.height, proxyEdge ?? 0,
 +            WebNativeEdit.Negative.currentReading,
 +            Self.readCamera(source)["id"] as? String ?? "none", ranked))
 +        #endif
-         return try answer(descriptor, images: ["preview": previewPNG(image)])
+         return try answer(descriptor, images: proxyEdge == nil ? ["preview": previewPNG(image)] : [:])
      }
  
-@@ -313,6 +328,27 @@ extension HostService {
+@@ -334,6 +349,29 @@
          // What this frame measures for its roll, kept from the reading above.
-         let (read, flare, _, measure) = try scan.measure(key, border: border, light: light,
-                                                       negative: reading, preview: preview)
+         let (read, flare, holderLimit, frameLight, measure) = try scan.measure(
+             key, border: border, light: light, negative: reading, preview: preview)
 +        #if FOTUFILM_DIAGNOSTICS
 +        // What the reading divides by and measures: the clear film (sampled, the roll's, or
 +        // estimated), the stray light taken off, the frame's densest end and mid-tones, and the way
 +        // this edit reads the scan. A colour that comes out wrong is decided here.
 +        let dense = measure.denseEnd.map {
-+            String(format: "[%.5f, %.5f, %.5f]", Double($0.x), Double($0.y), Double($0.z))
++            String(format: "[%.5f, %.5f, %.5f]", Double($0[0]), Double($0[1]), Double($0[2]))
 +        } ?? "none"
 +        let midtone = measure.midtone.map {
-+            String(format: "[%.5f, %.5f, %.5f]", Double($0.x), Double($0.y), Double($0.z))
++            String(format: "[%.5f, %.5f, %.5f]", Double($0[0]), Double($0[1]), Double($0[2]))
 +        } ?? "none"
 +        DiagnosticsLog.write(String(format:
 +            "fotufilm diag reading: film=%@ scan=%dx%d border=[%.5f, %.5f, %.5f] "
 +                + "clear=[%.5f, %.5f, %.5f] flare=[%.5f, %.5f, %.5f] dense=%@ midtone=%@ "
-+                + "model=%@ light=%@ reading=%d crop=%@\n",
-+            stock?.name ?? "none", image.width, image.height,
-+            Double(border[0]), Double(border[1]), Double(border[2]),
++                + "model=%@ light=%@ reading=%d holder=%@ frameLight=%@ crop=%@\n",
++            stock?.name ?? "none", prepared.image.width, prepared.image.height,
++            Double(read[0]), Double(read[1]), Double(read[2]),
 +            Double(own[0]), Double(own[1]), Double(own[2]),
-+            Double(flare.x), Double(flare.y), Double(flare.z), dense, midtone,
++            Double(flare[0]), Double(flare[1]), Double(flare[2]), dense, midtone,
 +            String(reading.readsModel), light ?? "none",
-+            WebNativeEdit.Negative.currentReading, String(describing: framing.crop)))
++            WebNativeEdit.Negative.currentReading,
++            holderLimit.map { String(format: "%.4f", Double($0)) } ?? "none",
++            String(describing: frameLight), String(describing: framing.crop)))
 +        #endif
-         prepared.negativeMeasure = [
+         var negMeasure: [String: Any] = [
              "border": (0..<3).map { Double(read[$0]) },
              // Its own clear film, for its roll's colour of it, where a roll shares one.
