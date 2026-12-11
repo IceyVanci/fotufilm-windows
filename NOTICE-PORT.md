@@ -309,3 +309,73 @@ Esc 取消取样；取样态在切换照片时复位；历史里出现「打印�
   插件对话框仍只讲 Resolve 与 Final Cut（Windows 无宿主）。
 - 引擎产生的错误文本仍是英文（`PrintTiming.Error`、RAW 解码、导出目标路径等），与既有行为一致：
   移植只翻译界面字面量，不拦截运行时字符串。
+## 十三、1.19.0-w1 —— 负片读数重做、曝光表分档、卷测光
+
+跟随上游 **v1.19**（`38c01b9`，2026-12-09）。上游这一版有 13 个提交、230 个文件、+59955/−710。
+本移植取其中与静态图像相关的部分：曝光表按面与亮度分档（#370）、负片读数重做（#374 前后、
+#384 收尾）、灰阶按胶片自身（#382）、卷的共享与测量（#380）、Vogel 引擎与浏览器路线的
+**不取**理由见本节末。
+
+### 曝光表分档
+
+`Sources/FotufilmHalide/Stages/Exposure.h` 与 `Sampling.h` 的曝光 LUT 从单一表改成
+**3 个画面分区 × 11 档亮度**（`kLutDimension = 33`），取样按画面分区与亮度在相邻档之间插值。
+`config-layout.json` 与 `aot-variants.json` 未变（仍是 52 个变体），但生成的机器码全变了，
+因此 **AOT 核全部重新生成**：36 个 Vulkan 变体 + 一套 CPU 回退核（`aot-windows-119`）。
+
+### 负片读数（reading = 2）
+
+上游把扫描负片的读数换了一代：
+
+- 新增 `Sources/FotufilmCore/NegativeScanDenoise.swift`（密度域的彩色噪点与蓝通道暗部斑块
+  滤波，带亮度引导的双边滤波与 5 点中值彩色保护）、`NegativeScanBalance.swift`（平衡模式与
+  两点交叉求解）、`ReflectancePriorTable.swift`（RPR2 33×11 反射率先验，缺文件时回落到 RPR1；
+  上游仓库里没有 RPR2 那份资源，本移植因此跑在 RPR1 上）、`PlainNegativeScanModel.swift`、
+  `ApproximateNegativeScan.swift`（+197）、`ExposureSampler.swift`、`WebSceneLight.swift`。
+- 负片面板新增：片基三选（透明片基 / 背光 / 估计）、画面区域、扫描设置（扫描方式、扫描光源、
+  光框）、扫描校正（色彩分离、密度强度、杂光）、去噪四个控件、平衡模式、红蓝斜率与
+  「清除中性点」、「更新读数」。
+- 旧读数保存的编辑仍走旧路径（`reading = 1` 时不读 `model`），面板给出「更新读数」切换。
+- 新增通用负片 `generic-c41` / `generic-bw`。
+
+### 灰阶与卷
+
+- 灰阶改按胶片自身的灰阶量，不再一律按数字参考。
+- 卷（Roll）：按卷测色平衡，记在卷上；每帧默认用卷的结果，可切回本帧；列表与照片条按卷分组。
+
+### 汉化
+
+新增 154 条界面文案（负片面板、负片可视化图 `negative_visuals.dart` 51 条、卷面板、
+设置里的渲染引擎等）。做法上这一版换了路子：**9 个只做汉化的 overlay 文件退役**，交回重写器
+生成，中文进词表。上游同时改过这些文件，直接覆盖会丢掉 1.19 的新逻辑（例如
+`negatives.dart` +517 行的卷逻辑）。
+
+### 移植侧改动
+
+- overlay 删除 8 个（`negatives`、`settings_dialog`、`roll_panel`、`photo_library_view`、
+  `photo_strip`、`photo_grid`、`library_bar`、`strip_menu`），`negative_document` 不再是
+  overlay：它的真实改动只有 Windows 路径分隔符处理，改成补丁
+  `flutter_lib_model_negative_document.patch`，上游新增的读数辅助函数随之进树。
+- 两个补丁（`expose_panel`、`negative_panel`）本来就是纯汉化，删除。
+- `photo_library`、`HostEngine`、`HostService+NegativeScan`（诊断日志，新增
+  `holder` / `frameLight` / `crop` 三个字段）按 1.19 源码重锚。
+- `HostPlatform.swift` 合并：加 `vogelDeveloper` 与 `renderEngines` 列表，Windows 上的标签是
+  `Halide (Vulkan)`；Vogel 不存在时选择器只有一项。
+- `HostDeveloper+HalideGPU.swift` 取上游版本（密度去噪分支、背光置黑），保留
+  `os(Windows)` 这一处移植条件。
+- `export_dialog.dart` 合并上游的「导出库里选中的照片」（`files` 参数），保留移植删掉
+  「导出到发送方应用」那部分。
+
+### 与上游的差异
+
+- **不含 Vogel 引擎**（#374、#378、#381 等）：它只有 Metal 与 WebGPU 两个后端，
+  `film-engine/` 的 GPU 目标在 CMake 里就只在 `APPLE` 或 `EMSCRIPTEN` 下构建。本移植的
+  `Package.swift` 因此保持 v1.18 的清单，不声明 `CFilmEngineVogel` 等目标；
+  `HostDeveloper+Vogel.swift` 因 `#if canImport(Metal) && FOTUFILM_VOGEL_ENABLED` 在 Windows
+  编译成空实现，界面上的引擎选择器只有 Halide。
+- **不含浏览器导出与 Linux Resolve 链接**（#383）：与 Windows 无关。
+- **不含 OFX 引擎选择**（`fa0a63a`）：OFX 不在移植范围内。
+- 未发布的 `origin/main`（#385 的 Vogel Stage 1/2 与 Digital Reference v2、#386 的
+  DJI D-Log / Nikon N-Log）不在本版。
+- 洋红杂点（Normal 读数时最暗处的品红噪点）本版**只记录不修**，判定见 `docs/known-issues.md`。
+

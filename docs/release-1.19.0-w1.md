@@ -38,7 +38,7 @@ Vogel 引擎，渲染引擎选择器里只有 Halide。
 
 ## 界面
 
-- 新增 147 条中文文案（负片面板、负片可视化图、卷面板、设置里的渲染引擎等）。
+- 新增 154 条中文文案（负片面板、负片可视化图、卷面板、设置里的渲染引擎等）。
 - 设置 → 通用里出现「渲染引擎」。Windows 只列出 **Halide (Vulkan)**；上游的 Vogel 引擎只有
   Metal 与 WebGPU 后端，本移植不声明该目标，所以选择器里不会出现它，旧的 `renderEngine`
   存档值会被忽略。
@@ -59,7 +59,21 @@ Vogel 引擎，渲染引擎选择器里只有 Halide。
 - 上游 **v1.19**（`38c01b96`），移植版本号 `1.19.0-w1`。
 - Halide 内核按本版重生成：52 个 Vulkan 变体 + 一套 CPU 回退核（`aot-windows-119`）。
 - CPU 基线仍是 AVX2；没有 Vulkan 显卡时自动改用 CPU 出图。
-- 单文件便携版：`Fotufilm-1.19.0-w1-win64.exe`，体积与 SHA-256 见 `SHA256SUMS.txt`。
+- 单文件便携版：`Fotufilm-1.19.0-w1-win64.exe`，111,384,626 B（106.2 MB），
+  SHA-256 `30401EB9…3A1669`；诊断版 `-debug.exe` 111,400,037 B，`FEAC8F7C…F451156`。
+
+## 验证
+
+- 移植层可复现：用 `port/` 在新拆的 v1.19 树上重放（overlay → 42 个补丁 → 汉化器），
+  再与构建用的工作树逐字节对比，除 `flutter/pubspec.lock` 外全等。
+- 编辑器：`dart analyze` 无 issue；`flutter build windows --release` 通过。
+- 引擎：`swift build -c release --product FotufilmHost` 通过（加入 Vogel 的文件不编译）。
+- 汉化检查：`check-zh.cjs` 报 0 个被翻译的键、0 个缺失的滑块分组；本次新增 154 条词条。
+- 运行（release 与 -debug 各一次，驱动脚本打开 5207-2.ARW、Gold 200 / Normal、EV 0/0.4）：
+  三张快照正常生成，日志为 `reading: 2`、tabs (film, light, print, roll)；
+  release 版不产生诊断日志（诊断代码确实被剔除）。
+- 诊断版日志含新字段：`fotufilm diag reading: … holder=none frameLight=… crop=…`，
+  以及 `fotufilm diag library: gen=3 rows=21 drawn=20 dropped=0 fresh=20 ms=306`。
 
 ## 系统要求
 

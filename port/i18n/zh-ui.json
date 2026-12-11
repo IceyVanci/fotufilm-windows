@@ -417,5 +417,14 @@
  "does not answer": "无响应",
  "film simulation & negatives": "胶片模拟与负片",
  "the app that sent it": "发送它的应用",
- "− mask": "− 色罩"
+ "− mask": "− 色罩",
+ "Backlight": "背光",
+ "Auto": "自动",
+ "Clear": "清除",
+ "Merged": "已合并",
+ "Scan": "扫描",
+ "Measure": "测量",
+ "Holder": "片夹",
+ "Shadow": "阴影",
+ "0 = Neutral": "0 = 中性"
 }

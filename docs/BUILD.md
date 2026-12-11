@@ -30,6 +30,12 @@ F:\Futo\build.cmd -Algo lzms         更小的 exe（约 1.9x 压缩），首次
 -Elevate   以管理员重开：Flutter 的插件符号链接在非管理员下会因缺少特权失败
 ```
 
+插件符号链接的替代办法（本机开发者模式对 `CreateSymbolicLink` 不生效时）：先 `flutter pub get`，
+再按 `flutter/.flutter-plugins-dependencies` 用 `cmd /c mklink /J` 在
+`windows/flutter/ephemeral/.plugin_symlinks` 与 `linux/flutter/ephemeral/.plugin_symlinks` 下建同目标
+的**目录联接**。`flutter build` 判定「链接存在且目标一致」即可，不再尝试建符号链接，于是不必提权；
+`-NoElevate` 就能构建。
+
 ## 输出
 
 | 路径 | 内容 |
