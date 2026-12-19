@@ -27,6 +27,62 @@ struct WindowsFrameCompositor: HostFrameCompositor {
         draw(pixels, width: width, height: height, configuration: configuration, edge: edge)
     }
 
+    /// Places the undeveloped photograph in the aperture of an already finished frame. The
+    /// finished border, paper and developed strip stay as they are, so press-to-compare changes
+    /// only the picture. Markings that were printed over the picture (an exposed 135 frame) are
+    /// laid on again, as `PrintFrameRenderer.compare` does.
+    func compare(_ original: [UInt8], width: Int, height: Int,
+                 in framed: [UInt8], framedWidth: Int, framedHeight: Int,
+                 configuration: PrintFrameConfiguration,
+                 edge: UnexposedEdge.Margins?) -> (pixels: [UInt8], width: Int, height: Int)? {
+        guard configuration.frame != .none else { return (original, width, height) }
+        guard width > 0, height > 0, framedWidth > 0, framedHeight > 0,
+              original.count >= width * height * 4,
+              framed.count >= framedWidth * framedHeight * 4 else { return nil }
+        let strip = configuration.frame.showsFilmStrip ? edge : nil
+        let band = configuration.frame == .emulsion ? edge : strip
+        let placement = PrintFramePlacement.layout(width: width, height: height,
+                                                   configuration: configuration, edge: band)
+        let canvasWidth = Int(placement.size.width.rounded())
+        let canvasHeight = Int(placement.size.height.rounded())
+        guard canvasWidth == framedWidth, canvasHeight == framedHeight else { return nil }
+
+        var canvas = Canvas<UInt8>(width: canvasWidth, height: canvasHeight)
+        canvas.pixels = Array(framed.prefix(canvasWidth * canvasHeight * 4))
+        let imageX = Int(placement.image.x.rounded())
+        let top = Int((Double(canvasHeight) - placement.image.y - placement.image.height).rounded())
+        canvas.paste(original, width: width, height: height, at: imageX, y: top)
+
+        if configuration.geometry?.exposesEdges == true, let geometry = configuration.geometry {
+            let material = PrintFramePlacement.materialGeometry(configuration)
+            func place(_ x: Double, _ y: Double) -> (Double, Double) {
+                CanvasPoint.material(x, y, placement: placement, material: material.size)
+            }
+            func marking(_ rgb: SIMD3<Float>,
+                         _ transmission: SIMD3<Float>?) -> (Colour, Blend) {
+                (Configuration.display(rgb), transmission == nil ? .lighten : .darken)
+            }
+            if let printing = configuration.edgePrinting {
+                let (colour, blend) = marking(configuration.edgeRGB, configuration.edgeTransmission)
+                drawEdgePrinting(&canvas, printing: printing, colour: colour, mode: blend, place: place)
+            }
+            if !configuration.edgeBars.isEmpty {
+                let (colour, blend) = marking(configuration.barcodeRGB,
+                                              configuration.barcodeTransmission)
+                drawEdgeBars(&canvas, bars: configuration.edgeBars, colour: colour, mode: blend,
+                             place: place)
+            }
+            let cutout = Configuration.display(configuration.cutoutRGB)
+            drawPerforations(&canvas, geometry: geometry, material: material.size,
+                             placement: placement, colour: cutout)
+            if geometry.isSheet, let code = configuration.sheetNotches {
+                drawNotches(&canvas, size: material.size, code: code, placement: placement,
+                            colour: cutout)
+            }
+        }
+        return (canvas.pixels, canvasWidth, canvasHeight)
+    }
+
     func frame(_ pixels: [UInt16], width: Int, height: Int, configuration: PrintFrameConfiguration,
                edge: UnexposedEdge.Margins?) -> (pixels: [UInt16], width: Int, height: Int)? {
         draw(pixels, width: width, height: height, configuration: configuration, edge: edge)

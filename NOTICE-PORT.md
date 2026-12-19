@@ -9,13 +9,13 @@
 
 | 项 | 值 |
 |---|---|
-| 上游 | `DhaliwalX/fotufilm-engine` tag **v1.17**，commit `87a3f46`（用 tag 标定：上游 `version.env` 到 v1.17 仍是 `MARKETING_VERSION=1.14`，未随发布更新） |
-| 移植版本 | `1.17.0-w5` |
+| 上游 | `DhaliwalX/fotufilm-engine` tag **v1.20**，commit `87607bf7`（用 tag 标定：上游 `version.env` 仍写 `MARKETING_VERSION=1.14`，未随发布更新） |
+| 移植版本 | `1.20.0-w1` |
 | 工具链 | Swift 6.2（Windows）、Flutter 3.50.0（Dart 3.14.0）、Halide 22.0.0、MSVC 14.50、Windows SDK 10.0.26100 |
 
 ## 规模
 
-相对 v1.17：移植层由 **109 个 overlay 文件**（整文件替换或新增）与 **35 个补丁**（对上游文件的定点改动）构成（另有 `.dart_tool`、`flutter/assets/generated` 等构建期产物，不计入）。
+相对 v1.20：移植层由 **115 个 overlay 文件**（整文件替换或新增）与 **39 个补丁**（对上游文件的定点改动）构成（另有 `.dart_tool`、`flutter/assets/generated` 等构建期产物，不计入）。
 
 > 1.17 同步时上游改到了 18 个 overlay 文件与 13 个补丁目标（含 `Pipeline/Gpu.h` 的 +103/−26 与 `negative_panel.dart` 的 +252/−13）。这些文件全部以三方合并的方式吸收上游改动后留在原层，没有再移出 overlay；`negative_panel` 等补丁因上游结构与新增中文文案而重建。
 
@@ -379,3 +379,65 @@ Esc 取消取样；取样态在切换照片时复位；历史里出现「打印�
   DJI D-Log / Nikon N-Log）不在本版。
 - 洋红杂点（Normal 读数时最暗处的品红噪点）本版**只记录不修**，判定见 `docs/known-issues.md`。
 
+## 十四、1.20.0-w1 —— 统一 Print 面板、屏幕转换曲线磁贴、Shadows 与对比过渡
+
+跟随上游 **v1.20**（`87607bf7`，2026-12-14）。上游这一版有 11 个提交、263 个文件、+35,497 / −1,871 行。
+本移植取与静态图像相关的部分；相机扫描会话、Vogel 打印管线与视频不开放。
+
+### 做的
+
+- **统一 Print 面板（#385/#387）**：`PrintExposure.swift` 给所有会定时的输出介质统一一个「打印曝光」
+  （−6…+6 EV，Auto 写它）；`PrintColour.swift` 以 CC 滤镜单位统一「打印色彩」
+  （−30…+30 CC，Balance on Grey 写它）；`PrintTiming.swift`、`Pipeline.swift`、`FilmEngine.swift`、
+  `NegativeScanPrint.swift` 把二者带进每种介质。旧编辑的 `screenExposure` / `screenCyan…` /
+  `printerRed…` / `printLight` 仍按原键读取，非默认值时仍显示。Halide 与 CPU 回退均走同一套 `printTimed`。
+- **屏幕转换曲线磁贴（#388）**：`TileSelector` 用三张曲线卡替换下拉，新增三个 `fotu.conversion.*` 图标
+  （字形 215 → 218）。
+- **Shadows 色盘（#391）**：`ColorGrade.lift` 把三个通道按最低者整体抬起，不再把相反通道压到 0；
+  只有 Level 能把黑位压下去。
+- **按住对比（#392）**：Flutter 侧 crossfade 与 original badge；Windows 的 `WindowsFrameCompositor.compare`
+  把原片合成进已完成边框的孔径内，并重画 exposed 135 的片边字/条码/齿孔；`HostFrameCompositor` 新增
+  `compare` 要求与默认 nil 回退。
+- **负片读数性能重构（#393 共用部分）**：`ApproximateNegativeScan` 用快速选择与单遍 `measureFrame`，
+  `HostNegativeScan` 缓存 512px `wholePreview`；共享代码以及默认 `reading=2` 不变。
+
+### 随树进、不开放
+
+- **相机扫描会话（#393）**：不接 Windows 的相机/实时正片（上游只支持 macOS 的 IOKit / ImageCaptureCore /
+  Metal 路径）；`HostPlatform.current.cameras` 保持 nil，`capabilities.cameraScan=false`，工具栏 Scan
+  与页面不出现。`Sources/FotufilmTether`、`NikonRawFrame`、`PixelShiftMerge`、`HostCameras`、
+  `HostLiveNegative`（非 Metal 为 stub）仍随上游存在；`Package.swift` 保留 Tether 的目标与 macOS 条件依赖
+  声明，但 Windows 构建不编译它，也不打包。Scan 会话的 106 条文案不汉化。
+- **Vogel（#385）**：Stage 1/2 打印色调映射、Digital Reference v2、Meter Region 都不开放。
+  `renderEngines` 仍只有 Halide；`canSelectMeterRegion` 严格按 `editor.isVogelEngine` 隐藏，Windows
+  打印面板不会出现 Metering/Subject Area。
+- **视频 Log（#386）**：DJI D-Log / D-Log 2、Nikon N-Log 的 Swift 代码随树；Windows 的 videoSource 仍为 nil，
+  不显示、不验证。
+- **Resolve / Final Cut（#389、#390）**：不构建、不分发；`film-engine/` 的 C++/Slang 也不在 Windows 构建中。
+
+### 移植层与 AOT
+
+- 10 个 overlay 文件被上游改到（`HostPlatform`、`commands`、`editor_shortcuts`、`edit_history`、
+  `library_files_io`、`saved_edits`、`library_folders`、`overlays`、`toolbar`、`Package.swift`），全部
+  三方合并保留 1.19 的中文与 Windows 改动。`HostPlatform.swift` 增加 `cameras`、`cameraScan`、
+  `decodeScan(_:maxEdge:)` 默认实现与 `HostFrameCompositor.compare`。
+- 39 个补丁：`engine_native` 与 `HostService+NegativeScan` 诊断按 1.20 重锚；`print_panel` 纯汉化补丁删除，
+  译词迁入 `port/i18n/zh-ui.json`；`overlays` 补丁的 noVulkanDevice 改动并入 `overlays.dart` overlay。
+- **AOT 复用 `aot-windows-119`**：`Sources/FotofilmHalide/` 与本批生成器相对 v1.19 零 diff，52 个变体未变。
+  新增 `scripts/aot-fingerprint.ps1` 记录输入文件的内容 SHA-256（`aot-inputs.sha256`），`build.ps1` 在
+  指纹一致时不再因重放树的新 mtime 误报；指纹不同或缺失时仍走原 mtime 拒绝。
+- 汉化：词表新增 38 条（`zh-ui.json` +24、`zh-catalogue.json` +14），重放后 `zh.dart` 共 1193 条；新增/改名的
+  打印控件与 3 个 Scan 色彩名称、屏幕转换标题、打印状态/提示均覆盖。
+
+### 构建
+
+- 上游 **v1.20**（`87607bf7`），移植版本号 `1.20.0-w1`。
+- Halide 内核与 1.19 相同：52 个 Vulkan 变体 + 一套 CPU 回退核（复用 `aot-windows-119`）。
+- 单文件便携版：`Fotufilm-1.20.0-w1-win64.exe`，112,044,130 B（106.9 MB），SHA-256 `38909AA0BFC268A51E8F3EEE41F9B582BC6AAC32C166B17A6AE0EAFA0B149EEB`。
+  Release 只发布这一份正式版 exe；`-debug` 诊断版只在本地用于排查，不随 Release 发布。
+
+### 与上游的差异
+
+- 不含相机扫描会话、Pixel Shift、实时负片；不含 Vogel 引擎；不含视频 Log 输入；不含 Resolve/Final Cut 插件。
+- 洋红杂点（Normal 读数时最暗处的品红噪点）本版仍未修，只做了性能重构；判定见 `docs/known-issues.md`。
+- 默认平衡/默认打印设置下，1.19 与 1.20 在相同输入上的内容区成片一致（1.19 基准对比 mean 0.0、最大 2/255）。

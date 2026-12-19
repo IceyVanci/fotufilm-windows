@@ -1,6 +1,7 @@
+index 47be8c3..fb1b31a 100644
 --- a/Sources/FotufilmHost/HostService+NegativeScan.swift
 +++ b/Sources/FotufilmHost/HostService+NegativeScan.swift
-@@ -265,6 +265,21 @@
+@@ -265,6 +265,21 @@ extension HostService {
              "reading": WebNativeEdit.Negative.currentReading,
              "camera": Self.readCamera(source),
          ]
@@ -22,10 +23,10 @@
          return try answer(descriptor, images: proxyEdge == nil ? ["preview": previewPNG(image)] : [:])
      }
  
-@@ -334,6 +349,29 @@
-         // What this frame measures for its roll, kept from the reading above.
+@@ -363,6 +378,29 @@ extension HostService {
          let (read, flare, holderLimit, frameLight, measure) = try scan.measure(
-             key, border: border, light: light, negative: reading, preview: preview)
+             key, border: border, light: light, negative: reading,
+             wholeIdentity: wholeIdentity, preview: preview)
 +        #if FOTUFILM_DIAGNOSTICS
 +        // What the reading divides by and measures: the clear film (sampled, the roll's, or
 +        // estimated), the stray light taken off, the frame's densest end and mid-tones, and the way
@@ -39,7 +40,7 @@
 +        DiagnosticsLog.write(String(format:
 +            "fotufilm diag reading: film=%@ scan=%dx%d border=[%.5f, %.5f, %.5f] "
 +                + "clear=[%.5f, %.5f, %.5f] flare=[%.5f, %.5f, %.5f] dense=%@ midtone=%@ "
-+                + "model=%@ light=%@ reading=%d holder=%@ frameLight=%@ crop=%@\n",
++                + "model=%@ light=%@ reading=%d holder=%@ frameLight=%@ crop=%@ whole=%d\n",
 +            stock?.name ?? "none", prepared.image.width, prepared.image.height,
 +            Double(read[0]), Double(read[1]), Double(read[2]),
 +            Double(own[0]), Double(own[1]), Double(own[2]),
@@ -47,7 +48,7 @@
 +            String(reading.readsModel), light ?? "none",
 +            WebNativeEdit.Negative.currentReading,
 +            holderLimit.map { String(format: "%.4f", Double($0)) } ?? "none",
-+            String(describing: frameLight), String(describing: framing.crop)))
++            String(describing: frameLight), String(describing: framing.crop), wholeIdentity ? 1 : 0))
 +        #endif
          var negMeasure: [String: Any] = [
              "border": (0..<3).map { Double(read[$0]) },

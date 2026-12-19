@@ -1,8 +1,7 @@
-diff --git a/flutter/lib/engine/engine_native.dart b/flutter/lib/engine/engine_native.dart
-index 9c0e9e1..b8127be 100644
+index 49be21e..1fa751f 100644
 --- a/flutter/lib/engine/engine_native.dart
 +++ b/flutter/lib/engine/engine_native.dart
-@@ -14,11 +14,12 @@ import 'dart:typed_data';
+@@ -15,11 +15,12 @@ import 'dart:typed_data';
  import 'package:ffi/ffi.dart';
  
  import 'engine.dart';
@@ -11,12 +10,12 @@ index 9c0e9e1..b8127be 100644
  
  Future<EngineConnection> connect() => NativeEngine.start();
  
--class NativeEngine implements EngineConnection {
-+class NativeEngine implements EngineConnection, EngineBackend {
+-class NativeEngine implements EngineConnection, CameraCalls, LiveViewCalls {
++class NativeEngine implements EngineConnection, CameraCalls, LiveViewCalls, EngineBackend {
    NativeEngine._(this._commands, this._address, this.capabilities, this.description);
  
    final SendPort _commands;
-@@ -43,6 +44,9 @@ class NativeEngine implements EngineConnection {
+@@ -47,6 +48,9 @@ class NativeEngine implements EngineConnection, CameraCalls, LiveViewCalls {
  
    @override
    bool get opensPaths => true;

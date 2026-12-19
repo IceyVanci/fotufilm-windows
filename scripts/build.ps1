@@ -122,7 +122,13 @@ $newestStage = Get-ChildItem $stageHeaders -Recurse -Include '*.h' -File -ErrorA
 $newestAot = Get-ChildItem $AotDir -Filter '*.lib' -File -ErrorAction SilentlyContinue |
   Sort-Object LastWriteTime -Descending | Select-Object -First 1
 if (-not $newestAot) { Fail "no AOT kernels in $AotDir; run tools\generate-halide-aot-windows.ps1" }
-if ($newestStage -and $newestStage.LastWriteTime -gt $newestAot.LastWriteTime) {
+$aotHashOk = $false
+$fingerprint = Join-Path $PSScriptRoot 'aot-fingerprint.ps1'
+if (Test-Path -LiteralPath $fingerprint) {
+  & $fingerprint -Source $Upstream -AotDir $AotDir
+  $aotHashOk = ($LASTEXITCODE -eq 0)
+}
+if (-not $aotHashOk -and $newestStage -and $newestStage.LastWriteTime -gt $newestAot.LastWriteTime) {
   Fail ('the Halide stages are newer than the AOT kernels (' + $newestStage.Name + ' ' + $newestStage.LastWriteTime +
         ' > ' + $newestAot.LastWriteTime + '); regenerate them into ' + $AotDir)
 }

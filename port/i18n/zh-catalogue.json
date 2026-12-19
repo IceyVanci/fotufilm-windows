@@ -234,5 +234,19 @@
   "Which spatial stages the texture span lays over the frame.": "纹理段在画面上叠加哪些空间阶段。",
   "Widen or narrow the margin around the photograph.": "加宽或收窄照片四周的留白。",
   "Widest glow": "最宽的光晕",
-  "Widest glow, blacks held": "最宽的光晕，黑位稳定"
+  "Widest glow, blacks held": "最宽的光晕，黑位稳定",
+  "Print Exposure": "打印曝光",
+  "Print lighter or darker on any output medium, measured in stops.": "把照片印得更亮或更暗，适用于所有会定时的输出介质，以曝光档计。",
+  "Print more cyan or more red, in CC filter units.": "以 CC 滤镜单位增加青色或红色。",
+  "Print more magenta or more green, in CC filter units.": "以 CC 滤镜单位增加品红色或绿色。",
+  "Print more yellow or more blue, in CC filter units.": "以 CC 滤镜单位增加黄色或蓝色。",
+  "Cyan / Red": "青 / 红",
+  "Magenta / Green": "品红 / 绿",
+  "Yellow / Blue": "黄 / 蓝",
+  "Print Cyan / Red": "打印青 / 红",
+  "Print Magenta / Green": "打印品红 / 绿",
+  "Print Yellow / Blue": "打印黄 / 蓝",
+  "Scan Cyan / Red": "扫描青 / 红",
+  "Scan Magenta / Green": "扫描品红 / 绿",
+  "Scan Yellow / Blue": "扫描黄 / 蓝"
 }

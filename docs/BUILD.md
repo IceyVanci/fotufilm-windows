@@ -52,6 +52,8 @@ F:\Futo\build.cmd -Algo lzms         更小的 exe（约 1.9x 压缩），首次
 3. **暂存** 把 `FotufilmHost.dll` 改名为 `libfotufilm.dll`，连同 32 个 Swift 运行时 DLL 与 `data\` 复制到 `dist\app`。
 4. **打包** `packaging\bin\fotufilm-pack.exe` 把 `dist\app` 压进启动器存根，得到单文件。
 
+**AOT 输入指纹**：`scripts\build.ps1` 在比较阶段头与 AOT 核的 mtime 前，会运行 `scripts\aot-fingerprint.ps1`。它把 `Sources/FotofilmHalide/**/*.h`、`tools/generate_halide_ios.cpp`、`tools/generate_halide_cpu_windows.cpp` 的路径与 SHA-256 汇总，写进 `AotDir\aot-inputs.sha256`。重放过的新树文件时间戳更晚，但内容未变时指纹相同，旧 AOT 可直接复用；没有清单或指纹不同时仍走原来的 mtime 检查。1.20.0-w1 复用 `aot-windows-119`（输入与 1.19 相同）。
+
 ## 单文件怎么工作
 
 exe = 启动器存根 + 压缩归档。第一次运行时解包，然后启动 `fotufilm.exe`；
@@ -122,6 +124,11 @@ flutter analyze --no-pub                                   # 必须 No issues fo
 | Encoded Grade | 编码调色 | 对编码值而非线性光调色 |
 | Paper Grade | 相纸号数 | 可变反差相纸 0–5 |
 | Graded Print | 分级印相 | 数字参考的一种转换方式 |
+| Print Exposure | 打印曝光 | 统一打印流程里的印相曝光，±6 EV |
+| Print Colour | 打印色彩 | 以 CC 滤镜单位计，±30 CC |
+| Balance on Grey | 按灰平衡 | 在灰/白点上平衡打印色彩 |
+| Screen Conversion | 屏幕转换 | 参考曝光 / 分级印相 / 自动色阶 |
+| Metering | 测光 | Vogel 的区域测光；Halide 不显示该项 |
 | Level | 亮度 | 调色三轴之一 |
 | Warmth / Tint | 暖度 / 色调 | 调色三轴另外两个 |
 | Band (Red/Green/Blue) | 波段 | 接收波段是波长，不是「通道」 |

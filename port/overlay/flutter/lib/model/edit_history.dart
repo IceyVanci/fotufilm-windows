@@ -103,12 +103,18 @@ _Kind _stepKind(Json? before, Json? after) {
       return '调色';
     }
     if (_changed(before, after, const ['medium'])) return '输出介质';
+    if (_changed(before, after, const ['meterRegion'])) return '测光区域';
     if (_profileChanged(before, after, (f) => f == 'printLight')) return '观片光源';
     if (_profileChanged(before, after, (f) => f == 'printSurface')) return '相纸表面';
     if (_changed(before, after, const ['digitalReference'])) return '屏幕转换';
     if (_profileChanged(before, after, (f) => f == 'screenGrade')) return '相纸号数';
     if (_profileChanged(before, after, _bands.hasMatch)) return '接收波段';
+    if (_profileChanged(before, after, (f) => f == 'printExposure')) return '打印曝光';
     if (_profileChanged(before, after, (f) => f == 'screenExposure')) return '屏幕曝光';
+    if (_profileChanged(before, after,
+        (f) => const ['printCyan', 'printMagenta', 'printYellow'].contains(f))) {
+      return '打印色彩';
+    }
     if (_profileChanged(before, after,
         (f) => const ['screenCyan', 'screenMagenta', 'screenYellow'].contains(f))) {
       return '打印校色';
