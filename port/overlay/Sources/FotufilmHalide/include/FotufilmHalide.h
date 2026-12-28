@@ -351,8 +351,10 @@ int32_t fotufilm_halide_cuda_available(void);
 int32_t fotufilm_halide_gpu_device(void);
 
 /// Releases the device and the memory the engine kept on it, while the loader that reached it is
-/// still loaded. Windows runs library destructors during DLL detach, after the driver's loader may
-/// already be gone, so the host calls this from its engine teardown instead.
+/// still loaded. The device is shared by every engine in the process and lives until this call or
+/// process exit; destroying an engine does not release it. Windows runs library destructors during
+/// DLL detach, after the driver's loader may already be gone, so the Windows runner calls this once
+/// its engine is gone. Safe to call more than once; afterwards device develops fail.
 void fotufilm_halide_shutdown(void);
 
 /// The CUDA counterpart of `fotufilm_halide_metal_prepare`.

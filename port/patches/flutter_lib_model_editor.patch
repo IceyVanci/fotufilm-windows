@@ -1,0 +1,42 @@
+diff --git a/flutter/lib/model/editor.dart b/flutter/lib/model/editor.dart
+index 34d348a..f861d88 100644
+--- a/flutter/lib/model/editor.dart
++++ b/flutter/lib/model/editor.dart
+@@ -28,2 +28,3 @@ import 'kept_edits.dart';
+ import 'lens.dart';
++import 'library_model.dart';
+ import 'negatives.dart';
+@@ -63,10 +64,10 @@ export 'video.dart';
+ enum Panel {
+-  film('film', 'Film', 'film'),
+-  light('light', 'Expose', 'expose'),
+-  develop('develop', 'Develop', 'develop'),
+-  print('print', 'Print', 'print'),
+-  roll('roll', 'Roll', 'negative'),
+-  crop('crop', 'Crop', 'crop'),
+-  selective('selective', 'Selective', 'selective'),
+-  pipeline('pipeline', 'Pipeline', 'pipeline');
++  film('film', '胶片', 'film'),
++  light('light', '曝光', 'expose'),
++  develop('develop', '显影', 'develop'),
++  print('print', '印放', 'print'),
++  roll('roll', '整卷', 'negative'),
++  crop('crop', '裁剪', 'crop'),
++  selective('selective', '选择性', 'selective'),
++  pipeline('pipeline', '管线', 'pipeline');
+ 
+@@ -451,3 +452,3 @@ class EditorModel extends ChangeNotifier implements RenderHost {
+     if (photos.isEmpty) return;
+-    await strip.open([for (final path in photos) PhotoFile(path.split('/').last, path: path)]);
++    await strip.open([for (final path in photos) PhotoFile(pathName(path), path: path)]);
+   }
+@@ -475,3 +476,3 @@ class EditorModel extends ChangeNotifier implements RenderHost {
+       }
+-      status = _importStatus = 'Opening ${file.name}…';
++      status = _importStatus = '正在打开 ${file.name}…';
+       notifyListeners();
+@@ -521,3 +522,3 @@ class EditorModel extends ChangeNotifier implements RenderHost {
+         failed.add(file);
+-        failures.add('${file.name} could not be opened. $e');
++        failures.add('无法打开 ${file.name}。$e');
+       }

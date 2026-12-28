@@ -1,8 +1,8 @@
+diff --git a/flutter/lib/model/photo_library.dart b/flutter/lib/model/photo_library.dart
+index c5727d9..03ea220 100644
 --- a/flutter/lib/model/photo_library.dart
 +++ b/flutter/lib/model/photo_library.dart
-@@ -12,6 +12,12 @@
- import 'library_files.dart';
- import 'library_model.dart';
+@@ -14,2 +14,8 @@ import 'library_model.dart';
  
 +/// A folder's name: the last segment of its path, or the path itself at a drive root.
 +String _folderName(String path) {
@@ -11,99 +11,74 @@
 +}
 +
  /// A folder in the library and what was read from it.
- class LibraryFolder {
-   LibraryFolder({
-@@ -25,7 +31,7 @@
-   factory LibraryFolder.fromJson(Json json) => LibraryFolder(
-         id: json['id'] as String,
+@@ -27,3 +33,3 @@ class LibraryFolder {
          path: json['path'] as String,
 -        name: json['name'] as String,
 +        name: _folderName(json['path'] as String),
          added: (json['added'] as num?)?.toInt() ?? 0,
-         negative: json['negative'] == true,
-       );
-@@ -164,7 +170,8 @@
-               if (item is Map) (item['id'] as String, item['path'] as String),
-           ];
+@@ -166,3 +172,4 @@ class PhotoLibrary extends ChangeNotifier {
      for (final (id, root) in roots) {
 -      if (file.startsWith('$root/')) return photoKey(id, file.substring(root.length + 1));
-+      final target = pathSlashed(file), home = pathSlashed(root);
-+      if (target.startsWith('$home/')) return photoKey(id, target.substring(home.length + 1));
++      final relative = pathInside(root, file);
++      if (relative != null) return photoKey(id, relative);
      }
-     return null;
-   }
-@@ -223,7 +230,11 @@
-   /// Adds the folder at `path` (`chooseFolder`) and answers its id. A folder
-   /// already in the library is read again, or becomes a negatives folder when added as one.
+@@ -225,8 +232,8 @@ class PhotoLibrary extends ChangeNotifier {
    String? addFolder(String path, {bool negative = false}) {
 -    final normal = path.length > 1 && path.endsWith('/') ? path.substring(0, path.length - 1) : path;
-+    final trimmed = path.length > 1 && RegExp(r'[\\/]$').hasMatch(path)
-+        ? path.substring(0, path.length - 1)
-+        : path;
-+    // A drive root keeps its separator: "C:" alone names the current folder on C:.
-+    final normal = RegExp(r'^[A-Za-z]:$').hasMatch(trimmed) ? path : trimmed;
++    final normal = libraryFolderPath(path);
      if (!isFolder(normal)) {
-       _set(() => error = 'The folder could not be opened.');
+-      _set(() => error = 'The folder could not be opened.');
++      _set(() => error = '无法打开该文件夹。');
        return null;
-@@ -241,7 +252,7 @@
-     final folder = LibraryFolder(
-       id: '${now.toRadixString(36)}-${normal.hashCode.toUnsigned(32).toRadixString(36)}',
+     }
+-    final existing = folders.where((f) => f.path == normal).firstOrNull;
++    final existing = folders.where((f) => samePath(f.path, normal)).firstOrNull;
+     if (existing != null) {
+@@ -243,3 +250,3 @@ class PhotoLibrary extends ChangeNotifier {
        path: normal,
 -      name: normal.substring(normal.lastIndexOf('/') + 1),
 +      name: _folderName(normal),
        added: now,
-       negative: negative,
-     );
-@@ -300,20 +311,22 @@
-     try {
-       path = renameFile(file, name);
+@@ -302,3 +309,3 @@ class PhotoLibrary extends ChangeNotifier {
      } catch (e) {
 -      final problem = e is UnsupportedError ? '${file.split('/').last} could not be renamed.' : fileProblem(e);
 +      final problem = e is UnsupportedError ? '${pathName(file)} could not be renamed.' : fileProblem(e);
        open ? _set(() => error = problem) : editor.showError(problem);
-       return null;
-     }
-     final from = keyOf(file), to = keyOf(path);
-+    final target = pathSlashed(file);
+@@ -308,6 +315,8 @@ class PhotoLibrary extends ChangeNotifier {
      for (final folder in folders) {
 -      if (!file.startsWith('${folder.path}/')) continue;
-+      final root = pathSlashed(folder.path);
-+      if (!target.startsWith('$root/')) continue;
++      final oldRelative = pathInside(folder.path, file);
++      final newRelative = pathInside(folder.path, path);
++      if (oldRelative == null || newRelative == null) continue;
        folder.photos = [
          for (final p in folder.photos)
 -          p.file == file
-+          pathSlashed(p.file) == target
++          samePath(p.file, file)
                ? LibraryPhoto(
-                   folderId: folder.id,
+@@ -315,3 +324,3 @@ class PhotoLibrary extends ChangeNotifier {
                    root: folder.path,
 -                  path: path.substring(folder.path.length + 1),
-+                  path: pathSlashed(path).substring(root.length + 1),
++                  path: newRelative,
                    size: p.size,
-                   modified: p.modified,
-                   negative: p.negative)
-@@ -348,9 +361,14 @@
-   /// Moves files to the Trash, in library folders or not; answers the paths that went.
-   Future<Set<String>> trashFiles(List<String> files) async {
-     final gone = (await HostWindow.trash(files)).toSet();
-+    final trashed = {for (final f in gone) pathSlashed(f)};
+@@ -351,5 +360,8 @@ class PhotoLibrary extends ChangeNotifier {
      for (final folder in folders) {
 -      if (gone.any((f) => f.startsWith('${folder.path}/'))) {
 -        folder.photos = [for (final p in folder.photos) if (!gone.contains(p.file)) p];
-+      final root = pathSlashed(folder.path);
-+      if (trashed.any((f) => f.startsWith('$root/'))) {
-+        folder.photos = [
-+          for (final p in folder.photos)
-+            if (!trashed.contains(pathSlashed(p.file))) p,
-+        ];
-       }
+-      }
++      final inside = [for (final f in gone) if (pathUnder(folder.path, f)) f];
++      if (inside.isEmpty) continue;
++      folder.photos = [
++        for (final p in folder.photos)
++          if (!inside.any((f) => samePath(p.file, f))) p,
++      ];
      }
-     final removed = {for (final f in gone) ?keyOf(f)};
-@@ -361,7 +379,7 @@
-     }
-     gone.forEach(thumbnails.forget);
+@@ -363,3 +375,3 @@ class PhotoLibrary extends ChangeNotifier {
      gone.forEach(editor.strip.frames.forget);
 -    final failed = [for (final f in files) if (!gone.contains(f)) f.split('/').last];
 +    final failed = [for (final f in files) if (!gone.contains(f)) pathName(f)];
      if (failed.isNotEmpty) {
-       final problem =
-           '${failed.join(', ')}: ${failed.length == 1 ? 'It' : 'They'} could not be moved to the Trash.';
+@@ -401,3 +413,3 @@ class PhotoLibrary extends ChangeNotifier {
+     if (missing.isNotEmpty) {
+-      error = [for (final name in missing) '$name is no longer in its folder.'].join(' ');
++      error = [for (final name in missing) '$name 已不在其文件夹中。'].join(' ');
+       notifyListeners();

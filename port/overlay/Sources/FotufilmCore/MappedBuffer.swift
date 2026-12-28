@@ -47,6 +47,9 @@ public final class MappedBuffer: @unchecked Sendable {
     #if os(Windows)
     /// The file behind the mapping, kept open for `write` and `flush`; nil when not mapped.
     private let backing: Backing?
+    /// Serialises file writes: the handle has one file pointer and this class is Sendable, so two
+    /// callers may write different ranges at once.
+    private let writeLock = NSLock()
     #else
     /// The backing file, kept open for `write`; -1 when not mapped.
     private let descriptor: Backing
@@ -209,7 +212,7 @@ public final class MappedBuffer: @unchecked Sendable {
     /// rasterise stopped that way — where the file's own write path streams them out. The
     /// mapping sees the bytes the same: it is the same page cache.
     public func write(from source: UnsafeRawPointer, byteOffset: Int, byteCount count: Int) {
-        guard count > 0, byteOffset >= 0, byteOffset + count <= byteCount else { return }
+        guard count > 0, byteOffset >= 0, count <= byteCount - byteOffset else { return }
         guard isMapped else {
             baseAddress.advanced(by: byteOffset).copyMemory(from: source, byteCount: count)
             return
@@ -218,12 +221,24 @@ public final class MappedBuffer: @unchecked Sendable {
         // Windows' cache manager answers a mapped write the same way, so the file's own write
         // path carries the bytes and the view reads them back through the shared pages.
         guard let backing else { return }
+        // The handle keeps one file pointer, so take the per-buffer lock before seeking. A
+        // mapped buffer can exceed 4 GiB: write it in DWORD-sized pieces and stop when the file
+        // stops taking bytes (the rest still goes through the mapping below).
+        writeLock.lock()
+        defer { writeLock.unlock() }
         var position = LARGE_INTEGER()
         position.QuadPart = Int64(byteOffset)
-        var written: DWORD = 0
-        let wrote = SetFilePointerEx(backing, position, nil, DWORD(FILE_BEGIN))
-            && WriteFile(backing, source, DWORD(truncatingIfNeeded: count), &written, nil)
-        let taken = wrote ? Int(written) : 0
+        var taken = 0
+        if SetFilePointerEx(backing, position, nil, DWORD(FILE_BEGIN)) {
+            while taken < count {
+                let chunk = Swift.min(count - taken, Int(UInt32.max))
+                var written: DWORD = 0
+                let wrote = WriteFile(backing, source.advanced(by: taken), DWORD(chunk),
+                                      &written, nil)
+                if !wrote || written == 0 { break }
+                taken += Swift.min(Int(written), chunk)
+            }
+        }
         if taken < count {
             // The mapping is still the truth of the buffer; what the file would not take goes
             // in through it.

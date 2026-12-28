@@ -3,9 +3,6 @@ import CFotufilmHost
 #if canImport(FotufilmImaging)
 import FotufilmImaging
 #endif
-#if os(Windows) && canImport(FotufilmHalide)
-import FotufilmHalide
-#endif
 
 // The C interface in `fotufilm.h`. Handles are retained Swift objects; strings handed out are
 // malloc'd so a C caller frees them with `fotufilm_free`. The Swift names are prefixed so a
@@ -54,11 +51,6 @@ public func cdecl_fotufilm_engine_create(
 public func cdecl_fotufilm_engine_destroy(_ handle: OpaquePointer?) {
     guard let handle else { return }
     Unmanaged<HostEngine>.fromOpaque(UnsafeRawPointer(handle)).release()
-    #if os(Windows)
-    // Release the Vulkan device now, while the loader is loaded: Windows runs the runtime's
-    // destructor during DLL detach, after the driver's loader may already be gone.
-    fotufilm_halide_shutdown()
-    #endif
 }
 
 @_cdecl("fotufilm_capabilities")
@@ -133,8 +125,12 @@ public func cdecl_fotufilm_render(
     }
     let size = image.renderSize(maxEdge: Int(target.max_edge))
     let bytesPerPixel = format == .rgba8DisplayP3 ? 4 : 16
-    if target.row_bytes < size.width * bytesPerPixel
-        || target.capacity < target.row_bytes * (size.height - 1) + size.width * bytesPerPixel {
+    let rowBytesNeeded = size.width.multipliedReportingOverflow(by: bytesPerPixel)
+    let trailingRows = target.row_bytes.multipliedReportingOverflow(by: size.height - 1)
+    let capacityNeeded = trailingRows.partialValue.addingReportingOverflow(rowBytesNeeded.partialValue)
+    if size.width <= 0 || size.height <= 0 || rowBytesNeeded.overflow || trailingRows.overflow
+        || capacityNeeded.overflow || target.row_bytes < rowBytesNeeded.partialValue
+        || target.capacity < capacityNeeded.partialValue {
         error?.pointee = duplicate("The target holds less than \(size.width)x\(size.height).")
         return Int32(FOTUFILM_TARGET_TOO_SMALL)
     }
@@ -234,17 +230,24 @@ final class CallbackPresenter: HostPresenter {
         guard let acquire = callbacks.acquire else { return nil }
         var surface = fotufilm_surface()
         guard acquire(callbacks.context, UInt32(width), UInt32(height), format.rawValue, &surface)
-                == Int32(FOTUFILM_OK),
-              let pixels = surface.pixels,
-              let delivered = HostSurfaceFormat(rawValue: surface.format) else { return nil }
+                == Int32(FOTUFILM_OK) else { return nil }
+        guard let pixels = surface.pixels,
+              let delivered = HostSurfaceFormat(rawValue: surface.format) else {
+            // The host lent a surface; return it rather than leak it when it cannot be used.
+            callbacks.discard?(callbacks.context, &surface)
+            return nil
+        }
         return HostSurface(width: Int(surface.width), height: Int(surface.height),
                            format: delivered, pixels: pixels, rowBytes: surface.row_bytes,
                            handle: surface)
     }
 
     func present(_ surface: HostSurface, layer: String, info: [String: Any]) -> UInt64 {
-        guard var lent = surface.handle as? fotufilm_surface, let present = callbacks.present
-        else { return 0 }
+        guard var lent = surface.handle as? fotufilm_surface else { return 0 }
+        guard let present = callbacks.present else {
+            callbacks.discard?(callbacks.context, &lent)
+            return 0
+        }
         let json = (try? JSONSerialization.data(withJSONObject: info))
             .map { String(decoding: $0, as: UTF8.self) } ?? "{}"
         return layer.withCString { name in

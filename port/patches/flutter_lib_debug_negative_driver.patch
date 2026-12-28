@@ -1,0 +1,13 @@
+diff --git a/flutter/lib/debug/negative_driver.dart b/flutter/lib/debug/negative_driver.dart
+index d079da1..c036d82 100644
+--- a/flutter/lib/debug/negative_driver.dart
++++ b/flutter/lib/debug/negative_driver.dart
+@@ -18,2 +18,3 @@ import 'dart:ui' show Offset;
+ import '../model/editor.dart';
++import '../model/library_model.dart';
+ 
+@@ -24,3 +25,3 @@ Future<void> driveNegatives(
+     await scans.openNegatives(
+-        [for (final p in paths.cast<String>()) PhotoFile(p.split('/').last, path: p)]);
++        [for (final p in paths.cast<String>()) PhotoFile(pathName(p), path: p)]);
+     log('negative ${editor.active?.negativeScan} tabs ${editor.inspectorTabs.map((p) => p.id)}');

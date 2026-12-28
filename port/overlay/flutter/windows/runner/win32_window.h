@@ -55,6 +55,11 @@ class Win32Window {
   // Return a RECT representing the bounds of the current client area.
   RECT GetClientArea();
 
+  // Resizes the window so that its client area is |width| x |height| logical
+  // pixels at the window's current DPI. The window is kept inside its
+  // monitor's work area when the requested size allows it.
+  void SetContentSize(unsigned int width, unsigned int height);
+
  protected:
   // Processes and route salient window messages for mouse handling,
   // size change and DPI. Delegates handling of these to member overloads that

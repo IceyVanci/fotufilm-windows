@@ -38,15 +38,99 @@ String pathName(String path) {
   return cut < 0 ? path : path.substring(cut + 1);
 }
 
-/// Everything before the last separator of a path, or '' when it has none.
+/// A path with one separator, for comparing one path against another: a folder's is whatever the
+/// platform printed, while a photo's inside it is joined with '/'.
+String pathSlashed(String path) => path.replaceAll('\\', '/');
+
+/// Whether a path is written in Windows form: a drive letter, a UNC share, or backslashes.
+/// Such paths compare without case on Windows; POSIX-style paths stay case-sensitive.
+bool isWindowsPath(String path) =>
+    RegExp(r'^[A-Za-z]:').hasMatch(path) ||
+    path.startsWith(r'\\') ||
+    path.startsWith('//') ||
+    (path.contains('\\') && !path.startsWith('/'));
+
+/// Whether two spellings name the same path (separators, and case on Windows).
+bool samePath(String a, String b) {
+  final one = pathSlashed(a), two = pathSlashed(b);
+  return isWindowsPath(one) || isWindowsPath(two)
+      ? one.toLowerCase() == two.toLowerCase()
+      : one == two;
+}
+
+/// The folder holding [path], without a trailing separator, or '' when it has none.
+/// Use [pathFolder] where the folder must be opened: this loses a drive root's separator.
 String pathParent(String path) {
   final cut = path.lastIndexOf(RegExp(r'[\\/]'));
   return cut < 0 ? '' : path.substring(0, cut);
 }
 
-/// A path with one separator, for comparing one path against another: a folder's is whatever the
-/// platform printed, while a photo's inside it is joined with '/'.
-String pathSlashed(String path) => path.replaceAll('\\', '/');
+/// The folder holding [path] as something that can be opened: "C:\\" keeps its separator at a
+/// drive root, "/" at a filesystem root, and a bare name has no folder ('').
+String pathFolder(String path) {
+  final cut = path.lastIndexOf(RegExp(r'[\\/]'));
+  if (cut < 0) return '';
+  if (cut == 0) return path.substring(0, 1);
+  final parent = path.substring(0, cut);
+  return RegExp(r'^[A-Za-z]:$').hasMatch(parent) ? path.substring(0, cut + 1) : parent;
+}
+
+/// A folder key for comparing which folder a path belongs to: separators unified, the trailing
+/// separator kept, and lower-cased for Windows paths so C:\Photos and c:/photos match.
+String pathFolderKey(String path) {
+  final slashed = pathSlashed(path);
+  final cut = slashed.lastIndexOf('/');
+  if (cut < 0) return '';
+  final folder = slashed.substring(0, cut + 1);
+  return isWindowsPath(slashed) ? folder.toLowerCase() : folder;
+}
+
+/// [root] as a prefix for the files inside it, ending in one separator ("D:/", "C:/Photos/").
+String pathHome(String root) {
+  final home = pathSlashed(root);
+  if (home.isEmpty) return '';
+  return home.endsWith('/') ? home : '$home/';
+}
+
+/// The path of [file] inside [root], with '/' separators, or null when it is not in that folder.
+/// A Windows folder matches regardless of case; a POSIX folder stays case-sensitive.
+String? pathInside(String root, String file) {
+  final home = pathHome(root), target = pathSlashed(file);
+  if (home.isEmpty || target.length <= home.length) return null;
+  final inRoot = isWindowsPath(home)
+      ? target.toLowerCase().startsWith(home.toLowerCase())
+      : target.startsWith(home);
+  return inRoot ? target.substring(home.length) : null;
+}
+
+/// Whether [file] is inside [root].
+bool pathUnder(String root, String file) => pathInside(root, file) != null;
+
+/// Joins a folder and a relative path, keeping the separator style the folder was written in and
+/// never doubling a separator at a drive or filesystem root.
+String pathJoin(String root, String relative) {
+  if (root.isEmpty) return relative;
+  // Keep the folder's own separator style: a path picked with backslashes stays all
+  // backslashes, while one already written with '/' (a stored library folder) stays '/'.
+  final windows = root.contains('\\') && !root.contains('/');
+  final sep = windows ? '\\' : '/';
+  final rel = windows ? relative.replaceAll('/', '\\') : relative;
+  if (root.endsWith('/') || root.endsWith('\\')) return '$root$rel';
+  return '$root$sep$rel';
+}
+
+/// A folder path in one spelling for storing and comparing: Windows separators become '/', a
+/// trailing separator is dropped, and a drive root keeps its slash ("D:/" not "D:").
+String libraryFolderPath(String path) {
+  final trailing = path.length > 1 && RegExp(r'[\\/]$').hasMatch(path);
+  var normal = isWindowsPath(path) ? pathSlashed(path) : path;
+  if (trailing) {
+    final trimmed = normal.substring(0, normal.length - 1);
+    // A drive root keeps its separator: "C:" alone names the current folder on C:.
+    normal = RegExp(r'^[A-Za-z]:$').hasMatch(trimmed) ? '$trimmed/' : trimmed;
+  }
+  return normal;
+}
 
 class LibraryPhoto {
   LibraryPhoto({
@@ -78,7 +162,7 @@ class LibraryPhoto {
   late final String order;
   late final String? kind;
 
-  String get file => '$root/$path';
+  String get file => pathJoin(root, path);
 
   /// The directory it sits in within its folder: '' at the folder's top (`photoDirectory`).
   String get directory => pathParent(path);
@@ -244,18 +328,36 @@ List<LibraryPhoto> menuTargets(List<LibraryPhoto> photos, Set<String> selected, 
   return (sortedPhotos([roll], records, sort), photo.key);
 }
 
-/// A name the folder can hold and the library will list.
-String? nameProblem(String name) {
+/// Whether Windows would read [name] as one of its device names ("CON", "aux.txt", "COM1").
+bool _reservedWindowsName(String name) {
+  final stem = name.split('.').first.trimRight().toLowerCase();
+  if (RegExp(r'^(con|prn|aux|nul|com[1-9]|lpt[1-9])$').hasMatch(stem)) return true;
+  return false;
+}
+
+/// Why [name] cannot be a photo's file name on Windows, or null when it can. Renaming and
+/// creating a library name share this rule (a rename must not write a name Windows cannot hold).
+String? fileNameProblem(String name) {
   if (name.isEmpty) return '请输入名称。';
-  if (RegExp(r'[/\\:]').hasMatch(name)) return 'A name can’t contain “/” or “:”.';
+  if (name == '.' || name == '..') return 'A name can’t be “.” or “..”.';
+  if (RegExp(r'[/\\]').hasMatch(name)) return 'A name can’t contain “/” or “\\”.';
   if (name.startsWith('.')) return '以点开头的名称会被隐藏。';
+  if (name.length > 255) return 'A name can’t be longer than 255 characters.';
+  if (RegExp(r'[<>:"|?*\x00-\x1f]').hasMatch(name)) {
+    return 'A name can’t contain < > : " | ? * or control characters.';
+  }
+  if (name.endsWith('.') || name.endsWith(' ')) return 'A name can’t end with a dot or a space.';
+  if (_reservedWindowsName(name)) return 'That name is reserved by Windows.';
   return null;
 }
+
+/// A name the folder can hold and the library will list.
+String? nameProblem(String name) => fileNameProblem(name);
 
 /// The strip's files for `path` among `rows`, its folder's files, in the library's name order: the
 /// folder's paths, or `path` alone when it is not among them.
 List<String> folderItems(String path, List<FileRow> rows) {
-  final folder = pathParent(path), name = pathName(path);
+  final folder = pathFolder(path), name = pathName(path);
   final entries = [
     for (final (file, size, modified) in rows)
       LibraryPhoto(folderId: 'opened', root: folder, path: file, size: size, modified: modified),

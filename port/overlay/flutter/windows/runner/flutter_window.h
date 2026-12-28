@@ -36,7 +36,7 @@ class FlutterWindow : public Win32Window {
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
 
-  // The editor's window channel: today only the title.
+  // The editor's window channel: the title, and the content size scripted checks set.
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> window_channel_;
 };
 

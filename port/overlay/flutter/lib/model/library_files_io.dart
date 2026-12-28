@@ -46,28 +46,34 @@ List<FileRow> _list(String folder, bool recursive) {
   final rows = <FileRow>[];
   void walk(Directory directory, String prefix) {
     for (final entry in directory.listSync(followLinks: false)) {
-      final name = _baseName(entry.path);
-      if (name.isEmpty || name.startsWith('.')) continue;
-      final path = prefix.isEmpty ? name : '$prefix/$name';
-      // A link counts as what it points to, as the host's walk follows links to files.
-      final type = entry is Link ? FileSystemEntity.typeSync(entry.path) : entry.statSync().type;
-      if (type == FileSystemEntityType.directory) {
-        // Links to folders are not followed, so a loop cannot trap the walk.
-        if (recursive && entry is Directory && name != pixelShiftFramesFolder) {
-          try {
-            walk(entry, path);
-          } on FileSystemException {
-            // A subfolder that cannot be read is left out.
+      try {
+        final name = _baseName(entry.path);
+        if (name.isEmpty || name.startsWith('.')) continue;
+        final path = prefix.isEmpty ? name : '$prefix/$name';
+        // A link counts as what it points to, as the host's walk follows links to files.
+        final type = entry is Link ? FileSystemEntity.typeSync(entry.path) : entry.statSync().type;
+        if (type == FileSystemEntityType.directory) {
+          // Links to folders are not followed, so a loop cannot trap the walk.
+          if (recursive && entry is Directory && name != pixelShiftFramesFolder) {
+            try {
+              walk(entry, path);
+            } on FileSystemException {
+              // A subfolder that cannot be read is left out.
+            }
           }
+          continue;
         }
+        if (type != FileSystemEntityType.file) continue;
+        final dot = name.lastIndexOf('.');
+        if (dot < 0 || !libraryExtensions.contains(name.substring(dot + 1).toLowerCase())) continue;
+        final stat = FileStat.statSync(entry.path);
+        if (stat.type == FileSystemEntityType.notFound) continue;
+        rows.add((path, stat.size, stat.modified.millisecondsSinceEpoch));
+      } on FileSystemException {
+        // An entry that vanished or cannot be read (a broken link, a file removed between the
+        // listing and the stat) is skipped; one unreadable file must not lose the whole folder.
         continue;
       }
-      if (type != FileSystemEntityType.file) continue;
-      final dot = name.lastIndexOf('.');
-      if (dot < 0 || !libraryExtensions.contains(name.substring(dot + 1).toLowerCase())) continue;
-      final stat = FileStat.statSync(entry.path);
-      if (stat.type == FileSystemEntityType.notFound) continue;
-      rows.add((path, stat.size, stat.modified.millisecondsSinceEpoch));
     }
   }
 
@@ -80,10 +86,8 @@ List<FileRow> _list(String folder, bool recursive) {
 String renameFile(String path, String name) {
   final from = File(path);
   if (!from.existsSync()) throw const FileSystemException('该照片已不在其文件夹中。');
-  if (name.isEmpty || name.startsWith('.') || name.length > 255 ||
-      RegExp(r'[/\\:\n\x00]').hasMatch(name)) {
-    throw const FileSystemException('Use a name without “/” or “:” that does not start with a dot.');
-  }
+  final problem = fileNameProblem(name);
+  if (problem != null) throw FileSystemException(problem);
   final to = '${_parentOf(path)}/$name';
   // A change of case only is the same file on a case-insensitive volume.
   if (FileSystemEntity.typeSync(to, followLinks: false) != FileSystemEntityType.notFound &&

@@ -37,6 +37,164 @@ int Scale(int source, double scale_factor) {
   return static_cast<int>(source * scale_factor);
 }
 
+// A window whose requested size does not fit with room to spare is capped at this share of
+// its monitor's work area, leaving its frame and the taskbar visible around it.
+constexpr double kMaxWorkAreaShare = 0.92;
+
+// Logical pixels kept free around a window that already fits, so it does not sit flush
+// against the edge of the work area.
+constexpr int kWorkAreaMargin = 8;
+
+// The smallest outer window size worth shrinking to, matching the Mac window's minSize.
+// A monitor whose safe share is smaller than this gives up some margin rather than shrink
+// further, but never extends past the work area.
+constexpr int kMinWindowWidth = 720;
+constexpr int kMinWindowHeight = 520;
+
+// Clamps |value| into the inclusive range [|low|, |high|]; an empty range yields |low|.
+LONG ClampLong(LONG value, LONG low, LONG high) {
+  if (high < low) {
+    return low;
+  }
+  if (value < low) {
+    return low;
+  }
+  if (value > high) {
+    return high;
+  }
+  return value;
+}
+
+// Returns the length a window may take along one axis: its request while that fits |share|
+// of the work area, otherwise that share. A small work area keeps the minimum length when
+// it can, and the work area itself is always the hard limit.
+LONG FitWorkAreaDimension(LONG requested, LONG work, LONG minimum, double share) {
+  if (work <= 0) {
+    return requested > 0 ? requested : 1;
+  }
+  LONG cap = static_cast<LONG>(work * share);
+  if (minimum > cap) {
+    cap = minimum < work ? minimum : work;
+  }
+  if (cap < 1) {
+    cap = 1;
+  }
+  return requested > cap ? cap : requested;
+}
+
+// Fits a window rectangle |desired| into the work area |work|. A window that already fits
+// with |margin| to spare is left alone; one that has to shrink is centered, and one that
+// only hangs off an edge is slid inside. |minimum| is the smallest useful outer size at
+// the monitor's DPI, |share| the most of the work area it may take, and |work| is the hard
+// limit.
+RECT FitWindowRect(const RECT& desired, const RECT& work, LONG minimum_width,
+                   LONG minimum_height, LONG margin, double share) {
+  if (desired.left >= work.left + margin &&
+      desired.top >= work.top + margin &&
+      desired.right <= work.right - margin &&
+      desired.bottom <= work.bottom - margin) {
+    return desired;
+  }
+  const LONG work_width = work.right - work.left;
+  const LONG work_height = work.bottom - work.top;
+  const LONG requested_width = desired.right - desired.left;
+  const LONG requested_height = desired.bottom - desired.top;
+  const LONG width =
+      FitWorkAreaDimension(requested_width, work_width, minimum_width, share);
+  const LONG height =
+      FitWorkAreaDimension(requested_height, work_height, minimum_height, share);
+  RECT result = {0, 0, width, height};
+  if (width != requested_width || height != requested_height) {
+    // A shrunken window no longer has the corner it was placed at; center it on the
+    // work area instead of leaving it crowded against one edge.
+    result.left = work.left + (work_width - width) / 2;
+    result.top = work.top + (work_height - height) / 2;
+  } else {
+    result.left = ClampLong(desired.left, work.left, work.right - width);
+    result.top = ClampLong(desired.top, work.top, work.bottom - height);
+  }
+  result.right = result.left + width;
+  result.bottom = result.top + height;
+  return result;
+}
+
+// Returns the work area of |monitor| in physical pixels, or reports that it is unavailable.
+bool GetWorkArea(HMONITOR monitor, RECT* work) {
+  MONITORINFO info = {};
+  info.cbSize = static_cast<DWORD>(sizeof(info));
+  if (monitor == nullptr || !GetMonitorInfoW(monitor, &info)) {
+    return false;
+  }
+  *work = info.rcWork;
+  return true;
+}
+
+// Fits |rect| into the work area of |monitor| at |scale_factor|, taking at most |share| of
+// it. A rectangle that already fits stays as it is; when the monitor's work area cannot be
+// read the rectangle is left untouched.
+RECT FitToMonitorWorkArea(const RECT& rect, HMONITOR monitor, double scale_factor,
+                          double share) {
+  RECT work = {};
+  if (!GetWorkArea(monitor, &work)) {
+    return rect;
+  }
+  return FitWindowRect(rect, work,
+                       static_cast<LONG>(kMinWindowWidth * scale_factor),
+                       static_cast<LONG>(kMinWindowHeight * scale_factor),
+                       static_cast<LONG>(kWorkAreaMargin * scale_factor), share);
+}
+
+// Bounding rectangle of every monitor's work area. A window crossing between monitors
+// during a move may straddle them, so it only has to stay inside this rectangle rather than
+// inside one monitor's work area.
+struct DesktopWorkBounds {
+  RECT rect = {};
+  bool found = false;
+};
+
+BOOL CALLBACK ExpandDesktopWorkBounds(HMONITOR monitor,
+                                       HDC,
+                                       LPRECT,
+                                       LPARAM data) {
+  MONITORINFO info = {};
+  info.cbSize = static_cast<DWORD>(sizeof(info));
+  if (!GetMonitorInfoW(monitor, &info)) {
+    return TRUE;
+  }
+  auto* bounds = reinterpret_cast<DesktopWorkBounds*>(data);
+  if (!bounds->found) {
+    bounds->rect = info.rcWork;
+    bounds->found = true;
+    return TRUE;
+  }
+  if (info.rcWork.left < bounds->rect.left) {
+    bounds->rect.left = info.rcWork.left;
+  }
+  if (info.rcWork.top < bounds->rect.top) {
+    bounds->rect.top = info.rcWork.top;
+  }
+  if (info.rcWork.right > bounds->rect.right) {
+    bounds->rect.right = info.rcWork.right;
+  }
+  if (info.rcWork.bottom > bounds->rect.bottom) {
+    bounds->rect.bottom = info.rcWork.bottom;
+  }
+  return TRUE;
+}
+
+// Fills |bounds| with the bounding rectangle of all monitor work areas in physical pixels.
+// Returns false when the monitors cannot be enumerated.
+bool GetDesktopWorkBounds(RECT* bounds) {
+  DesktopWorkBounds desktop;
+  if (!EnumDisplayMonitors(nullptr, nullptr, ExpandDesktopWorkBounds,
+                           reinterpret_cast<LPARAM>(&desktop)) ||
+      !desktop.found) {
+    return false;
+  }
+  *bounds = desktop.rect;
+  return true;
+}
+
 // Dynamically loads the |EnableNonClientDpiScaling| from the User32 module.
 // This API is only needed for PerMonitor V1 awareness mode.
 void EnableFullDpiSupportIfAvailable(HWND hwnd) {
@@ -134,10 +292,23 @@ bool Win32Window::Create(const std::wstring& title,
   UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
   double scale_factor = dpi / 96.0;
 
+  // The requested origin and size are logical pixels, scaled for the monitor's DPI. On a
+  // 1080p display at 125% or 150% that makes the window wider than the screen, so fit the
+  // scaled rectangle into the monitor's work area before creating the window: its title
+  // bar, close button and bottom edge stay reachable, while a display with room to spare
+  // opens the window exactly where it always has.
+  RECT desired = {};
+  desired.left = static_cast<LONG>(Scale(origin.x, scale_factor));
+  desired.top = static_cast<LONG>(Scale(origin.y, scale_factor));
+  desired.right = desired.left + static_cast<LONG>(Scale(size.width, scale_factor));
+  desired.bottom = desired.top + static_cast<LONG>(Scale(size.height, scale_factor));
+  desired = FitToMonitorWorkArea(desired, monitor, scale_factor,
+                                 kMaxWorkAreaShare);
+
   HWND window = CreateWindow(
       window_class, title.c_str(), WS_OVERLAPPEDWINDOW,
-      Scale(origin.x, scale_factor), Scale(origin.y, scale_factor),
-      Scale(size.width, scale_factor), Scale(size.height, scale_factor),
+      desired.left, desired.top, desired.right - desired.left,
+      desired.bottom - desired.top,
       nullptr, nullptr, GetModuleHandle(nullptr), this);
 
   if (!window) {
@@ -188,12 +359,53 @@ Win32Window::MessageHandler(HWND hwnd,
       return 0;
 
     case WM_DPICHANGED: {
-      auto newRectSize = reinterpret_cast<RECT*>(lparam);
-      LONG newWidth = newRectSize->right - newRectSize->left;
-      LONG newHeight = newRectSize->bottom - newRectSize->top;
-
-      SetWindowPos(hwnd, nullptr, newRectSize->left, newRectSize->top, newWidth,
-                   newHeight, SWP_NOZORDER | SWP_NOACTIVATE);
+      const RECT* suggested = reinterpret_cast<const RECT*>(lparam);
+      if (suggested == nullptr) {
+        return 0;
+      }
+      // The suggested rectangle is sized for the new DPI and can be too big for the
+      // monitor the window is moving to, or hang off the desktop. Cap its size like the
+      // initial window, and slide it inside the work areas of every monitor when it hangs
+      // off them: a window being dragged between monitors may straddle them, so it must
+      // not be pulled into one of them.
+      RECT target = *suggested;
+      HMONITOR monitor = MonitorFromRect(&target, MONITOR_DEFAULTTONEAREST);
+      MONITORINFO monitor_info = {};
+      monitor_info.cbSize = static_cast<DWORD>(sizeof(monitor_info));
+      const bool have_work =
+          monitor != nullptr && GetMonitorInfoW(monitor, &monitor_info);
+      if (have_work) {
+        const double scale_factor =
+            FlutterDesktopGetDpiForMonitor(monitor) / 96.0;
+        const LONG work_width =
+            monitor_info.rcWork.right - monitor_info.rcWork.left;
+        const LONG work_height =
+            monitor_info.rcWork.bottom - monitor_info.rcWork.top;
+        const LONG width = FitWorkAreaDimension(
+            target.right - target.left, work_width,
+            static_cast<LONG>(kMinWindowWidth * scale_factor), kMaxWorkAreaShare);
+        const LONG height = FitWorkAreaDimension(
+            target.bottom - target.top, work_height,
+            static_cast<LONG>(kMinWindowHeight * scale_factor), kMaxWorkAreaShare);
+        target.right = target.left + width;
+        target.bottom = target.top + height;
+      }
+      RECT bounds = {};
+      if (!GetDesktopWorkBounds(&bounds)) {
+        if (!have_work) {
+          SetWindowPos(hwnd, nullptr, target.left, target.top,
+                       target.right - target.left, target.bottom - target.top,
+                       SWP_NOZORDER | SWP_NOACTIVATE);
+          return 0;
+        }
+        bounds = monitor_info.rcWork;
+      }
+      const LONG width = target.right - target.left;
+      const LONG height = target.bottom - target.top;
+      target.left = ClampLong(target.left, bounds.left, bounds.right - width);
+      target.top = ClampLong(target.top, bounds.top, bounds.bottom - height);
+      SetWindowPos(hwnd, nullptr, target.left, target.top, width, height,
+                   SWP_NOZORDER | SWP_NOACTIVATE);
 
       return 0;
     }
@@ -253,6 +465,43 @@ RECT Win32Window::GetClientArea() {
   RECT frame;
   GetClientRect(window_handle_, &frame);
   return frame;
+}
+
+void Win32Window::SetContentSize(unsigned int width, unsigned int height) {
+  if (window_handle_ == nullptr || width == 0 || height == 0) {
+    return;
+  }
+  const double scale_factor =
+      FlutterDesktopGetDpiForHWND(window_handle_) / 96.0;
+  const LONG client_width = static_cast<LONG>(width * scale_factor + 0.5);
+  const LONG client_height = static_cast<LONG>(height * scale_factor + 0.5);
+
+  // Measure the frame around the client area from the window itself: its thickness
+  // follows the window's DPI and style and sits outside the content asked for.
+  RECT window_rect = {};
+  RECT client_rect = {};
+  if (!GetWindowRect(window_handle_, &window_rect) ||
+      !GetClientRect(window_handle_, &client_rect)) {
+    return;
+  }
+  const LONG frame_width = (window_rect.right - window_rect.left) -
+                           (client_rect.right - client_rect.left);
+  const LONG frame_height = (window_rect.bottom - window_rect.top) -
+                            (client_rect.bottom - client_rect.top);
+  RECT desired = {window_rect.left, window_rect.top,
+                  window_rect.left + client_width + frame_width,
+                  window_rect.top + client_height + frame_height};
+  if (desired.right <= desired.left || desired.bottom <= desired.top) {
+    return;
+  }
+
+  HMONITOR monitor = MonitorFromWindow(window_handle_, MONITOR_DEFAULTTONEAREST);
+  // The requested content size is honored in full while it fits the work area; only an
+  // oversized request is capped, and then at the work area itself.
+  desired = FitToMonitorWorkArea(desired, monitor, scale_factor, 1.0);
+  SetWindowPos(window_handle_, nullptr, desired.left, desired.top,
+               desired.right - desired.left, desired.bottom - desired.top,
+               SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 HWND Win32Window::GetHandle() {

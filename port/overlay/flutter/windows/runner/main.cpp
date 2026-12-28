@@ -85,7 +85,10 @@ LONG WINAPI RecordCrash(EXCEPTION_POINTERS *info) {
     }
     ::CloseHandle(file);
   }
-  diag::NoteWide(line);
+  // The crash.log record above is the durable one. Do not write to the diagnostics log through
+  // stdio from here: the fault may have happened while the C runtime held a stream lock (or the
+  // log stream itself was mid-write), and taking that lock again in the exception handler would
+  // deadlock the process before the exception can be passed on.
   return EXCEPTION_CONTINUE_SEARCH;
 }
 

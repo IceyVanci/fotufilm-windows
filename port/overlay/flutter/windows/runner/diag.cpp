@@ -23,7 +23,7 @@ constexpr unsigned long long kFileLimitBytes = 10ull * 1024 * 1024;
 constexpr unsigned long long kKeepDays = 5;
 
 FILE* g_log = nullptr;
-wchar_t g_path[MAX_PATH * 2] = {0};
+std::wstring g_path;
 bool g_started = false;
 
 std::wstring ExePath() {
@@ -49,10 +49,24 @@ std::string Utf8(const std::wstring& text) {
 }
 
 std::wstring Environment(const wchar_t* name) {
-  wchar_t buffer[MAX_PATH * 2] = {0};
-  const DWORD length = ::GetEnvironmentVariableW(
-      name, buffer, static_cast<DWORD>(sizeof(buffer) / sizeof(buffer[0])));
-  return length > 0 ? std::wstring(buffer, static_cast<size_t>(length)) : std::wstring();
+  // GetEnvironmentVariableW returns the size the value needs (including its NUL) when the
+  // buffer is too small, so measure first and read into a buffer that fits. A missing value
+  // and an empty one both return 0 from the measuring call, which reads as an empty string.
+  DWORD size = ::GetEnvironmentVariableW(name, nullptr, 0);
+  for (int attempt = 0; attempt < 4 && size > 0; ++attempt) {
+    std::wstring value(static_cast<size_t>(size), L'\0');
+    const DWORD written = ::GetEnvironmentVariableW(name, value.data(), size);
+    if (written == 0) {
+      return std::wstring();
+    }
+    if (written < size) {
+      value.resize(static_cast<size_t>(written));
+      return value;
+    }
+    // The value grew between the calls; the new required size came back instead.
+    size = written;
+  }
+  return std::wstring();
 }
 
 // The version the executable's own resource states, so the log names the build it came from.
@@ -102,6 +116,51 @@ std::wstring Directory() {
   return local + L"\\Fotufilm\\logs";
 }
 
+// Appends one path component, adding a separator only when the directory does not already end
+// in one, so FOTUFILM_DIAG_DIR=C:\logs\ does not produce C:\logs\\fotufilm-....log.
+std::wstring Join(const std::wstring& directory, const wchar_t* name) {
+  if (directory.empty()) {
+    return name;
+  }
+  const wchar_t last = directory.back();
+  if (last == L'\\' || last == L'/') {
+    return directory + name;
+  }
+  return directory + L"\\" + name;
+}
+
+// Creates every directory in the chain, not only the last one: a fresh profile may have no
+// %LOCALAPPDATA%\\Fotufilm yet. Drive and UNC roots already exist and are left alone; a
+// directory that is already there is not an error either.
+void MakeDirectories(const std::wstring& directory) {
+  if (directory.empty()) {
+    return;
+  }
+  size_t position = 0;
+  if (directory.size() >= 2 && directory[1] == L':') {
+    position = 2;  // Past "C:"; the root before the first separator already exists.
+  } else if (directory.size() >= 2 && directory[0] == L'\\' && directory[1] == L'\\') {
+    // A UNC root is \\server\share; the share itself cannot be created here.
+    position = directory.find_first_of(L"\\/", 2);
+    if (position == std::wstring::npos) {
+      return;
+    }
+    position = directory.find_first_of(L"\\/", position + 1);
+    if (position == std::wstring::npos) {
+      return;
+    }
+  }
+  for (;;) {
+    const size_t separator = directory.find_first_of(L"\\/", position + 1);
+    if (separator == std::wstring::npos) {
+      break;
+    }
+    ::CreateDirectoryW(directory.substr(0, separator).c_str(), nullptr);
+    position = separator;
+  }
+  ::CreateDirectoryW(directory.c_str(), nullptr);
+}
+
 void Line(const char* text) {
   if (g_log == nullptr) {
     return;
@@ -132,25 +191,32 @@ unsigned long long Now() {
 }
 
 // Logs older than the kept window go, so a folder left for months does not grow without bound.
-void Prune(const std::wstring& directory) {
+// Both a day's log and the one it rotated to (fotufilm-<date>.log.1) are considered.
+void PrunePattern(const std::wstring& directory, const wchar_t* pattern,
+                  unsigned long long window, unsigned long long now) {
   WIN32_FIND_DATAW found = {0};
-  const std::wstring pattern = directory + L"\\fotufilm-*.log";
-  HANDLE search = ::FindFirstFileW(pattern.c_str(), &found);
+  const std::wstring search_path = Join(directory, pattern);
+  HANDLE search = ::FindFirstFileW(search_path.c_str(), &found);
   if (search == INVALID_HANDLE_VALUE) {
     return;
   }
-  const unsigned long long window = kKeepDays * 24ull * 60ull * 60ull * 10000000ull;
-  const unsigned long long now = Now();
   do {
     if ((found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
       continue;
     }
     if (now > Age(found.ftLastWriteTime) + window) {
-      const std::wstring full = directory + L"\\" + found.cFileName;
+      const std::wstring full = Join(directory, found.cFileName);
       ::DeleteFileW(full.c_str());
     }
   } while (::FindNextFileW(search, &found) != 0);
   ::FindClose(search);
+}
+
+void Prune(const std::wstring& directory) {
+  const unsigned long long window = kKeepDays * 24ull * 60ull * 60ull * 10000000ull;
+  const unsigned long long now = Now();
+  PrunePattern(directory, L"fotufilm-*.log", window, now);
+  PrunePattern(directory, L"fotufilm-*.log.1", window, now);
 }
 
 // A day's log past the size limit starts again as <name>.1, replacing the one before it.
@@ -239,13 +305,13 @@ void Start() {
   if (directory.empty()) {
     return;
   }
-  ::CreateDirectoryW(directory.c_str(), nullptr);
+  MakeDirectories(directory);
   Prune(directory);
   SYSTEMTIME now = {0};
   ::GetLocalTime(&now);
   wchar_t name[64] = {0};
   ::swprintf_s(name, L"fotufilm-%04u-%02u-%02u.log", now.wYear, now.wMonth, now.wDay);
-  const std::wstring path = directory + L"\\" + name;
+  const std::wstring path = Join(directory, name);
   Rotate(path);
   FILE* file = _wfsopen(path.c_str(), L"a", _SH_DENYNO);
   if (file == nullptr) {
@@ -259,7 +325,7 @@ void Start() {
   ::SetStdHandle(STD_ERROR_HANDLE, reinterpret_cast<HANDLE>(_get_osfhandle(2)));
   std::setvbuf(file, nullptr, _IOLBF, 16384);
   g_log = file;
-  wcscpy_s(g_path, path.c_str());
+  g_path = path;
   std::atexit(FlushAtExit);
   Header();
 }

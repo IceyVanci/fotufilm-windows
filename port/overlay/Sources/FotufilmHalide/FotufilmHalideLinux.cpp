@@ -262,8 +262,8 @@ struct State {
     Buffer<float> exposure, film, paper;
     uint64_t identifier = 0;
     Buffer<float> configuration{FOTUFILM_FRAME_CONFIGURATION_COUNT};
-    /// Set at exit once the device is released: a develop still running (the engine's warm-up)
-    /// stops rather than use it.
+    /// Set once the device is released (explicit shutdown or process exit): a develop still
+    /// running (the engine's warm-up) stops rather than use it.
     bool released = false;
 
     int ensure(Device device, const float *exposure_values, const float *film_values,
@@ -318,14 +318,15 @@ FilmTileStore &film_tile_store() {
 }
 
 void release_device() {
-    {
-        State &cache = state();
-        std::lock_guard<std::mutex> lock(cache.mutex);
-        cache.device_free();
-        cache.released = true;
-    }
+    const Device device = chosen_device();
+    if (device == kNone) return;
+    State &cache = state();
+    std::lock_guard<std::mutex> lock(cache.mutex);
+    if (cache.released) return;
+    cache.device_free();
+    cache.released = true;
     film_tile_store().device_free();
-    halide_device_release(nullptr, interface_for(chosen_device()));
+    halide_device_release(nullptr, interface_for(device));
 }
 
 bool valid_flare_mean(const float *configuration, int32_t feature_mask) {
@@ -558,6 +559,28 @@ int32_t cpu_print_planes(const float *density, float *output, int32_t width, int
     }
 }
 
+/// Bounds of one tile: the interior lies inside the input planes, and origin + interior inside
+/// the frame-sized output planes. Compared in 64 bits so hostile 32-bit values cannot wrap.
+bool valid_cpu_tile_bounds(int32_t width, int32_t height, int32_t output_width,
+                           int32_t output_height, int32_t origin_x, int32_t origin_y,
+                           int32_t interior_left, int32_t interior_top,
+                           int32_t interior_width, int32_t interior_height) {
+    if (width <= 0 || height <= 0 || output_width <= 0 || output_height <= 0
+        || interior_left < 0 || interior_top < 0 || interior_width <= 0
+        || interior_height <= 0)
+        return false;
+    const int64_t left = interior_left;
+    const int64_t top = interior_top;
+    const int64_t columns = interior_width;
+    const int64_t rows = interior_height;
+    const int64_t destination_x = int64_t(origin_x) + left;
+    const int64_t destination_y = int64_t(origin_y) + top;
+    return left + columns <= width && top + rows <= height
+        && destination_x >= 0 && destination_y >= 0
+        && destination_x + columns <= output_width
+        && destination_y + rows <= output_height;
+}
+
 /// Develops one tile (or one whole frame) and prints it, then copies the interior to the
 /// frame-sized output planes at origin + interior. width/height are the input's own size, apron
 /// included, and origin_x/origin_y place it in the frame so a spatial stage reads the neighbours
@@ -571,8 +594,10 @@ int32_t cpu_process_tile(const float *input_r, const float *input_g, const float
                          const float *film_lut, const float *paper_lut, int32_t feature_mask,
                          uint32_t seed) {
     if (!input_r || !input_g || !input_b || !output_r || !output_g || !output_b
-        || !configuration || width <= 0 || height <= 0 || output_width <= 0
-        || output_height <= 0 || interior_width <= 0 || interior_height <= 0)
+        || !configuration
+        || !valid_cpu_tile_bounds(width, height, output_width, output_height, origin_x,
+                                  origin_y, interior_left, interior_top, interior_width,
+                                  interior_height))
         return -1;
     const int64_t count = int64_t(width) * height;
     std::vector<float> out(size_t(count) * 3);
@@ -613,9 +638,9 @@ int32_t cpu_process_tile(const float *input_r, const float *input_g, const float
     }
     // Only the interior reaches the frame: the apron exists to be read, not delivered.
     for (int32_t row = 0; row < interior_height; ++row) {
-        const int64_t from = int64_t(row + interior_top) * width + interior_left;
+        const int64_t from = (int64_t(interior_top) + row) * width + interior_left;
         const int64_t to =
-            int64_t(origin_y + interior_top + row) * output_width + origin_x + interior_left;
+            (int64_t(origin_y) + interior_top + row) * output_width + origin_x + interior_left;
         std::copy_n(out.data() + from, interior_width, output_r + to);
         std::copy_n(out.data() + count + from, interior_width, output_g + to);
         std::copy_n(out.data() + count * 2 + from, interior_width, output_b + to);
@@ -698,8 +723,11 @@ extern "C" FOTUFILM_HALIDE_EXPORT int32_t fotufilm_halide_gpu_device(void) {
 
 /// Releases the device while its loader is still loaded. Windows runs library destructors during
 /// DLL detach, after the Vulkan loader the driver registered may be gone, and NVIDIA's driver then
-/// calls a null pointer. The Windows runner calls this once the window and its engine are gone
-/// (`flutter_window.cpp`), so nothing is left for that destructor to touch.
+/// calls a null pointer. The device is shared by every engine in the process and lives until this
+/// call or process exit (the exit handler registered with `chosen_device`); destroying an engine
+/// does not release it. The Windows runner calls this once the window and its engine are gone
+/// (`flutter_window.cpp`), so nothing is left for that destructor to touch. Safe to call more than
+/// once; after it, device develops fail.
 extern "C" FOTUFILM_HALIDE_EXPORT void fotufilm_halide_shutdown(void) {
     if (chosen_device() != kNone) release_device();
 }
@@ -903,6 +931,9 @@ extern "C" int32_t fotufilm_film_tile_build(int32_t, int32_t, int32_t, const flo
 }
 extern "C" int32_t fotufilm_halide_set_film_tiles(int32_t id, const float *tiles,
                                                   int64_t count) {
+    State &cache = state();
+    std::lock_guard<std::mutex> lock(cache.mutex);
+    if (cache.released) return -1;
 #if defined(FOTUFILM_HALIDE_WINDOWS_CPU)
     // A CPU-only host reads the tiles from host memory; there is no device copy to make.
     if (chosen_device() == kNone) return cpu_film_tiles().set(id, tiles, count) ? 0 : -1;

@@ -1,0 +1,32 @@
+diff --git a/Sources/FotufilmHost/HostService.swift b/Sources/FotufilmHost/HostService.swift
+index 5c95956..8f0ac76 100644
+--- a/Sources/FotufilmHost/HostService.swift
++++ b/Sources/FotufilmHost/HostService.swift
+@@ -537,7 +537,12 @@ public final class HostService {
+             withJSONObject: keyed, options: [.sortedKeys])) ?? Data(), as: UTF8.self)
+             + (ceiling.map { "|edr \($0)" } ?? "")
+         let draft = body["draft"] as? Bool == true
+-        let strip = plan.flatMap { HostFrames.strip($0, width: width, height: height) }
++        // A scanned negative is printed from the scan as film, not developed from the gate: the
++        // unexposed edge a Film Border develops around a photograph does not describe it, so it
++        // gets the drawn rebate (no strip) rather than an edge the print road would discard.
++        let strip = edit.negativeReading == nil
++            ? plan.flatMap { HostFrames.strip($0, width: width, height: height) }
++            : nil
+         // A framed original composites the undeveloped photograph inside the finished frame so
+         // borders, developed emulsion strips and markings never shift while comparing.
+         let frameKey = (plan != nil ? "\(developKey)|framed" : sceneKey)
+@@ -1438,8 +1443,11 @@ public final class HostService {
+     /// Develops a still job. Photo Quality: exact film math unless the page asks for Fast, as the
+     /// Mac app exports.
+     func developStill(_ job: StillJob, deep: Bool, hdr: Bool, exact: Bool) throws -> HostStill {
+-        // A Film Border develops its whole strip, as the preview does.
+-        let strip = job.plan.flatMap { HostFrames.strip($0, width: job.width, height: job.height) }
++        // A Film Border develops its whole strip, as the preview does; a scanned negative is
++        // printed from the scan and gets the drawn rebate instead (see the preview path).
++        let strip = job.edit.negativeReading == nil
++            ? job.plan.flatMap { HostFrames.strip($0, width: job.width, height: job.height) }
++            : nil
+         let unexposedEdge = try strip.flatMap {
+             try engine.unexposedEdge(job.scene, width: job.width, height: job.height, margins: $0,
+                                      edit: job.edit, contentHeadroom: job.contentHeadroom)

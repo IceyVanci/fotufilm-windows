@@ -11,6 +11,8 @@ import 'build_info.dart';
 /// Where the runner put today's log, or null when it keeps none.
 String? _logPath() {
   final environment = Platform.environment;
+  // The runner skips its log when FOTUFILM_DIAG=0; do not create or append to one either.
+  if (environment['FOTUFILM_DIAG'] == '0') return null;
   final configured = environment['FOTUFILM_DIAG_DIR'];
   final String? directory;
   if (configured != null && configured.isNotEmpty) {
@@ -22,7 +24,8 @@ String? _logPath() {
   if (directory == null) return null;
   final now = DateTime.now();
   String two(int value) => value.toString().padLeft(2, '0');
-  return '$directory\\fotufilm-${now.year}-${two(now.month)}-${two(now.day)}.log';
+  final separator = directory.endsWith('\\') || directory.endsWith('/') ? '' : '\\';
+  return '$directory${separator}fotufilm-${now.year}-${two(now.month)}-${two(now.day)}.log';
 }
 
 /// One line of the log, if this build keeps one and the file could be opened.

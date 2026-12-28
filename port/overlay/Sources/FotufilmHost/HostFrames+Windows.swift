@@ -128,16 +128,18 @@ struct WindowsFrameCompositor: HostFrameCompositor {
                         mode: .normal)
         }
 
-        // The photograph's rectangle in the material's millimetres, the origin at its lower left.
+        // The photograph's rectangle in unrotated material millimetres, the origin at its lower
+        // left, as PrintFrameRenderer.photoRect states it: a rotated placement maps the
+        // photograph's canvas rectangle onto the sheet's turned coordinates.
         func photoRect() -> (x: Double, y: Double, width: Double, height: Double) {
-            let px = placement.image.x, py = placement.image.y
-            let pw = Double(photoWidth), ph = Double(photoHeight)
+            let image = placement.image
             if placement.rotated {
-                return (x: py / scale, y: px / scale,
-                        width: ph / scale, height: pw / scale)
+                return (x: image.y / scale,
+                        y: material.size.height - (image.x + image.width) / scale,
+                        width: image.height / scale, height: image.width / scale)
             }
-            return (x: px / scale, y: (Double(canvasHeight) - (py + ph)) / scale,
-                    width: pw / scale, height: ph / scale)
+            return (x: image.x / scale, y: image.y / scale,
+                    width: image.width / scale, height: image.height / scale)
         }
 
         // A point of the material's millimetres on the canvas.
@@ -145,23 +147,31 @@ struct WindowsFrameCompositor: HostFrameCompositor {
             CanvasPoint.material(x, y, placement: placement, material: material.size)
         }
 
+        // Where the developed image goes down, in canvas pixels from the top left: the
+        // photograph's placement moved back by the film margins the image carries around it.
+        // PrintFrameRenderer.drawDeveloped draws `image` at `photo - film` in its lower-left
+        // coordinates, so an exposed picture and the Emulsion Border's whole developed image
+        // (whose band is part of the image, not the aperture) both go down there.
+        let developedOrigin = (x: Int((placement.image.x - Double(film.left)).rounded()),
+                               y: Int((Double(canvasHeight) - placement.image.y
+                                       - placement.image.height - Double(film.top)).rounded()))
+
         // 135 exposed to its edges in a medium-format camera: the picture lies under the edge
         // printing and is punched with the perforations, so it goes down first.
         let exposed = configuration.geometry?.exposesEdges == true
         if strip == nil, exposed {
-            canvas.paste(pixels, width: width, height: height, at: 0, y: 0)
+            canvas.paste(pixels, width: width, height: height,
+                         at: developedOrigin.x, y: developedOrigin.y)
         }
         if strip != nil {
-            canvas.paste(pixels, width: width, height: height, at: 0, y: 0)
+            canvas.paste(pixels, width: width, height: height,
+                         at: developedOrigin.x, y: developedOrigin.y)
             if configuration.frame == .filmPositive {
                 // The inverted scan's black point sits just past the developed base, so the film
                 // stands a little above the open holes, its grain kept.
                 canvas.liftBlackPoint(by: configuration.baseRGB)
             }
         }
-
-        let imageX = placement.image.x, imageY = placement.image.y
-        let top = Double(canvasHeight) - (imageY + Double(photoHeight))
 
         if configuration.frame == .emulsion || configuration.frame.isPlainMount
             || configuration.canvas != nil {
@@ -185,7 +195,7 @@ struct WindowsFrameCompositor: HostFrameCompositor {
                                   place: place)
             }
             if configuration.hasLustre {
-                drawLustre(&canvas, size: material.size, scale: scale,
+                drawLustre(&canvas, size: material.size, placement: placement,
                            excluding: (x: photo.x - sheet.rebateMM, y: photo.y - sheet.rebateMM,
                                        width: photo.width + 2 * sheet.rebateMM,
                                        height: photo.height + 2 * sheet.rebateMM))
@@ -225,8 +235,8 @@ struct WindowsFrameCompositor: HostFrameCompositor {
         }
 
         if strip == nil, !exposed {
-            canvas.paste(pixels, width: width, height: height, at: Int(imageX.rounded()),
-                         y: Int(top.rounded()))
+            canvas.paste(pixels, width: width, height: height,
+                         at: developedOrigin.x, y: developedOrigin.y)
         }
         return (canvas.pixels, canvasWidth, canvasHeight)
     }
@@ -339,14 +349,15 @@ struct WindowsFrameCompositor: HostFrameCompositor {
         let span = 20.0
         let start = size.width - 10 - span
         for notch in code.notches {
-            let x = start + notch.position * span
-            let y = size.height - notch.depth * span
-            let w = notch.width * span
-            let h = notch.depth * span * 2
-            let corners = [(x, y), (x + w, y), (x + w, y + h), (x, y + h)]
-            canvas.fill(polygon: corners.map {
-                CanvasPoint.material($0.0, $0.1, placement: placement, material: size)
-            }, colour: colour, mode: .normal)
+            // PrintFrameRenderer fills an ellipse in this box, centred on the sheet's edge: the
+            // half inside the sheet is the notch and the half beyond it is clipped by the
+            // canvas. Mapping the box through the placement turns it and keeps it on the
+            // upright sheet's upper right edge when the sheet is rotated.
+            let box = (x: start + notch.position * span,
+                       y: size.height - notch.depth * span,
+                       width: notch.width * span, height: notch.depth * span * 2)
+            canvas.fill(ellipse: box, placement: placement, material: size,
+                        colour: colour, mode: .normal, alpha: 1)
         }
     }
 
@@ -392,9 +403,11 @@ struct WindowsFrameCompositor: HostFrameCompositor {
     /// procedural approximation, over the same 0.17 mm lattice and drawn from the same sequence,
     /// so the pattern is the same one wherever the frame is made.
     private func drawLustre<Code: CanvasCode>(
-        _ canvas: inout Canvas<Code>, size: PrintFramePlacement.Size, scale: Double,
+        _ canvas: inout Canvas<Code>, size: PrintFramePlacement.Size,
+        placement: PrintFramePlacement,
         excluding photo: (x: Double, y: Double, width: Double, height: Double)
     ) {
+        let scale = placement.scale
         // Below six pixels a millimetre the 0.065 mm dot is under a pixel: the lattice would
         // alias into noise instead of reading as tooth, so a preview leaves the paper smooth.
         guard scale >= 6 else { return }
@@ -411,7 +424,8 @@ struct WindowsFrameCompositor: HostFrameCompositor {
                 let inside = px >= photo.x && px <= photo.x + photo.width
                     && py >= photo.y && py <= photo.y + photo.height
                 if !inside {
-                    canvas.fill(ellipse: (px, py, dot, dot), scale: scale,
+                    canvas.fill(ellipse: (px, py, dot, dot), placement: placement,
+                                material: size,
                                 colour: colour, mode: .normal, alpha: 0.035)
                 }
                 x += pitch
@@ -458,7 +472,7 @@ private struct MaterialRandom {
 /// still decides where it lands. System type approximates the edge printer; no manufacturer font
 /// or scanned asset is shipped.
 enum Lettering {
-    struct Mask {
+    struct Mask: Sendable {
         let coverage: [UInt8]
         let width: Int
         let height: Int
@@ -478,8 +492,40 @@ enum Lettering {
         }
     }
 
+    /// Masks by em and text: the same marks are redrawn on every preview and export, and a mask
+    /// keeps the type's pixels after the GDI surface that made it has been freed.
+    private final class Cache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var masks: [String: Mask] = [:]
+
+        func mask(_ key: String) -> Mask? {
+            lock.lock()
+            defer { lock.unlock() }
+            return masks[key]
+        }
+
+        func insert(_ mask: Mask, _ key: String) {
+            lock.lock()
+            defer { lock.unlock() }
+            // A long session can meet many stocks and frame numbers; keep the cache bounded.
+            if masks.count >= 512 { masks.removeAll(keepingCapacity: true) }
+            masks[key] = mask
+        }
+    }
+
+    private static let cache = Cache()
+
     /// The text's ink, cropped to its own bounding box.
     static func mask(_ text: String, em: Int32 = 256) -> Mask? {
+        guard !text.isEmpty else { return nil }
+        let key = "\(em)|\(text)"
+        if let kept = cache.mask(key) { return kept }
+        guard let made = rasterize(text, em: em) else { return nil }
+        cache.insert(made, key)
+        return made
+    }
+
+    private static func rasterize(_ text: String, em: Int32) -> Mask? {
         let wide = Array(text.utf16)
         let count = Int32(wide.count)
         guard count > 0, let dc = CreateCompatibleDC(nil) else { return nil }
@@ -492,8 +538,10 @@ enum Lettering {
                         4 /* ANTIALIASED_QUALITY */, 0 /* DEFAULT_PITCH|FF_DONTCARE */, name)
         }
         guard let font else { return nil }
-        defer { DeleteObject(font) }
-        _ = SelectObject(dc, font)
+        defer { _ = DeleteObject(font) }
+        // A GDI object selected into a DC cannot be deleted: restore the previous object first.
+        let previousFont = SelectObject(dc, font)
+        defer { _ = SelectObject(dc, previousFont) }
         var extent = SIZE()
         let measured = wide.withUnsafeBufferPointer { buffer -> Bool in
             GetTextExtentPoint32W(dc, buffer.baseAddress, count, &extent)
@@ -514,8 +562,9 @@ enum Lettering {
         guard let bitmap = CreateDIBSection(dc, &info, UINT(0), &bits, nil, 0), let bits else {
             return nil
         }
-        defer { DeleteObject(bitmap) }
-        _ = SelectObject(dc, bitmap)
+        defer { _ = DeleteObject(bitmap) }
+        let previousBitmap = SelectObject(dc, bitmap)
+        defer { _ = SelectObject(dc, previousBitmap) }
         _ = memset(bits, 0xFF, width * height * 4)
         _ = SetBkMode(dc, 1 /* TRANSPARENT */)
         _ = SetTextColor(dc, 0)
@@ -714,12 +763,27 @@ struct Canvas<Code: CanvasCode> {
         }
     }
 
-    /// Fills an ellipse given in the material's millimetres, four samples a pixel.
+    /// Fills an ellipse given in the material's millimetres, four samples a pixel. The ellipse
+    /// is placed by the same material-to-canvas mapping as the polygon fills, so a rotated
+    /// placement turns its axes with the material.
     mutating func fill(ellipse: (x: Double, y: Double, width: Double, height: Double),
-                       scale: Double, colour: Colour, mode: Blend, alpha: Double) {
-        let cx = ellipse.x + ellipse.width / 2, cy = ellipse.y + ellipse.height / 2
-        let rx = max(0.01, ellipse.width / 2 * scale), ry = max(0.01, ellipse.height / 2 * scale)
-        let px = cx * scale, py = Double(height) - cy * scale
+                       placement: PrintFramePlacement, material: PrintFramePlacement.Size,
+                       colour: Colour, mode: Blend, alpha: Double) {
+        let scale = placement.scale
+        let centre = CanvasPoint.material(ellipse.x + ellipse.width / 2,
+                                          ellipse.y + ellipse.height / 2,
+                                          placement: placement, material: material)
+        let horizontal = ellipse.width / 2 * scale, vertical = ellipse.height / 2 * scale
+        fill(ellipseAtX: centre.0, y: centre.1,
+             rx: placement.rotated ? vertical : horizontal,
+             ry: placement.rotated ? horizontal : vertical,
+             colour: colour, mode: mode, alpha: alpha)
+    }
+
+    /// The ellipse itself, in canvas pixels, four samples a pixel.
+    private mutating func fill(ellipseAtX px: Double, y py: Double, rx radiusX: Double,
+                               ry radiusY: Double, colour: Colour, mode: Blend, alpha: Double) {
+        let rx = max(0.01, radiusX), ry = max(0.01, radiusY)
         let minX = max(0, Int((px - rx).rounded(.down)))
         let maxX = min(width - 1, Int((px + rx).rounded(.up)))
         let minY = max(0, Int((py - ry).rounded(.down)))

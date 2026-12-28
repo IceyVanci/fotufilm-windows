@@ -117,7 +117,11 @@ static bool RemoveTree(const std::wstring& path) {
       if (name == L"." || name == L"..") continue;
       std::wstring child = Join(path, name);
       if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-        RemoveTree(child);
+        if (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) {
+          RemoveDirectoryW(child.c_str());
+        } else {
+          RemoveTree(child);
+        }
       } else {
         SetFileAttributesW(child.c_str(), FILE_ATTRIBUTE_NORMAL);
         DeleteFileW(child.c_str());
@@ -179,9 +183,28 @@ static std::wstring Format(const wchar_t* fmt, ...) {
 
 static bool ValidRelativePath(const std::wstring& name) {
   if (name.empty()) return false;
-  if (name.size() >= 2 && name[1] == L':') return false;
   if (name[0] == L'\\' || name[0] == L'/') return false;
-  if (name.find(L"..") != std::wstring::npos) return false;
+  if (name.size() >= 2 && name[1] == L':') return false;
+  // A relative archive name is a chain of plain path segments. Checking the segments instead of
+  // the substring ".." lets a real file such as "a..b.png" through while still refusing "." or
+  // ".." as a whole segment, empty segments, drive letters/streams (":") and Windows' other
+  // impossible characters, so a name can never climb out of the unpack folder.
+  size_t start = 0;
+  while (start < name.size()) {
+    size_t cut = name.find_first_of(L"\\/", start);
+    if (cut == std::wstring::npos) cut = name.size();
+    if (cut == start) return false;
+    const std::wstring segment = name.substr(start, cut - start);
+    if (segment == L"." || segment == L"..") return false;
+    if (segment.find(L':') != std::wstring::npos) return false;
+    if (segment.find_first_of(L"<>\"|?*") != std::wstring::npos) return false;
+    for (wchar_t c : segment) {
+      if (c < 0x20) return false;
+    }
+    if (segment.back() == L'.' || segment.back() == L' ') return false;
+    if (cut == name.size()) break;
+    start = cut + 1;
+  }
   return true;
 }
 
@@ -281,6 +304,44 @@ static std::wstring ExeDirectory() {
 static std::wstring Lower(std::wstring s) {
   for (auto& c : s) c = towlower(c);
   return s;
+}
+
+static std::wstring TrimTrailingSeparators(std::wstring path) {
+  while (path.size() > 3 && (path.back() == L'\\' || path.back() == L'/')) path.pop_back();
+  return path;
+}
+
+// Runtime folders are named by the payload hash (16 hex digits), as the launcher creates them.
+static bool IsRuntimeHashName(const std::wstring& name) {
+  if (name.size() != 16) return false;
+  for (wchar_t c : name) {
+    if (!((c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f') || (c >= L'A' && c <= L'F')))
+      return false;
+  }
+  return true;
+}
+
+// Whether root is one hash folder under a runtime base this launcher itself uses. Only then may
+// --clean look at the siblings: --runtime-dir/FOTUFILM_RUNTIME_DIR can name any folder at all.
+static bool IsManagedRuntimeRoot(const std::wstring& root, std::wstring& base) {
+  const size_t cut = root.find_last_of(L"\\/");
+  if (cut == std::wstring::npos || cut + 1 >= root.size()) return false;
+  if (!IsRuntimeHashName(root.substr(cut + 1))) return false;
+  const std::wstring parent = root.substr(0, cut);
+  std::vector<std::wstring> bases;
+  bases.push_back(Join(ExeDirectory(), L"Fotufilm.runtime"));
+  const wchar_t* local = _wgetenv(L"LOCALAPPDATA");
+  if (local && *local) bases.push_back(Join(Join(local, L"Fotufilm"), L"runtime"));
+  const wchar_t* temp = _wgetenv(L"TEMP");
+  if (temp && *temp) bases.push_back(Join(temp, L"Fotufilm"));
+  const std::wstring wanted = Lower(parent);
+  for (const auto& candidate : bases) {
+    if (Lower(TrimTrailingSeparators(candidate)) == wanted) {
+      base = parent;
+      return true;
+    }
+  }
+  return false;
 }
 
 struct Args {
@@ -423,26 +484,41 @@ static int Launch(const Args& args) {
     for (const auto& candidate : candidates) tried += L"\n" + candidate;
     Die(L"Could not find a folder to unpack into. Tried:" + tried);
   }
+  // A trailing separator would make the temporary folder a child of the runtime itself and
+  // make --clean treat that same folder as its parent; keep every path below free of one.
+  runtimeRoot = TrimTrailingSeparators(runtimeRoot);
 
   if (args.clean) {
-    size_t cut = runtimeRoot.find_last_of(L'\\');
-    std::wstring parent = cut == std::wstring::npos ? runtimeRoot : runtimeRoot.substr(0, cut);
+    std::wstring base;
+    const bool managed = IsManagedRuntimeRoot(runtimeRoot, base);
     int removed = 0;
-    WIN32_FIND_DATAW data{};
-    HANDLE find = FindFirstFileW(Join(parent, L"*").c_str(), &data);
-    if (find != INVALID_HANDLE_VALUE) {
-      do {
-        std::wstring name = data.cFileName;
-        if (name == L"." || name == L"..") continue;
-        if (!(data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
-        std::wstring dir = Join(parent, name);
-        if (dir == runtimeRoot) continue;
-        if (RemoveTree(dir)) ++removed;
-      } while (FindNextFileW(find, &data));
-      FindClose(find);
+    if (managed) {
+      WIN32_FIND_DATAW data{};
+      HANDLE find = FindFirstFileW(Join(base, L"*").c_str(), &data);
+      if (find != INVALID_HANDLE_VALUE) {
+        do {
+          std::wstring name = data.cFileName;
+          if (name == L"." || name == L"..") continue;
+          if (!(data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+          if (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;
+          // Remove only this launcher's own runtime folders: never arbitrary siblings of a
+          // runtime directory chosen with --runtime-dir or FOTUFILM_RUNTIME_DIR.
+          if (!IsRuntimeHashName(name)) continue;
+          const std::wstring dir = Join(base, name);
+          if (Lower(dir) == Lower(runtimeRoot)) continue;
+          if (RemoveTree(dir)) ++removed;
+        } while (FindNextFileW(find, &data) != 0);
+        FindClose(find);
+      }
     }
     AttachConsole(ATTACH_PARENT_PROCESS);
-    fwprintf(stdout, L"Removed %d older runtime(s) under %ls\n", removed, parent.c_str());
+    if (managed) {
+      fwprintf(stdout, L"Removed %d older runtime(s) under %ls\n", removed, base.c_str());
+    } else {
+      fwprintf(stdout, L"Nothing removed: %ls is not a runtime this launcher manages.\n",
+               runtimeRoot.c_str());
+      LogLine(L"clean skipped: not a launcher-managed runtime directory: " + runtimeRoot);
+    }
     ExitProcess(0);
   }
 
@@ -456,9 +532,10 @@ static int Launch(const Args& args) {
     gSplash = &splash;
     splash.Show();
 
-    // The lock only keeps two first runs from unpacking at once. A copy that cannot take it waits a
-    // moment, then unpacks anyway: each copy writes into its own temporary folder and renames it
-    // into place, so both end up with the same bytes and neither can leave a half-written runtime.
+    // The lock keeps two first runs from unpacking at once. A copy that cannot take it waits for
+    // the other to finish or release the lock, then unpacks into its own temporary folder. A
+    // runtime is only installed where it cannot displace a complete one, so a second copy never
+    // removes a runtime another copy has published or is running from.
     const std::wstring lockPath = runtimeRoot + L".lock";
     HANDLE lock = CreateFileW(lockPath.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS,
                               FILE_ATTRIBUTE_TEMPORARY, nullptr);
@@ -468,8 +545,19 @@ static int Launch(const Args& args) {
       for (int waited = 0; waited < 15000 && !ready; waited += 100) {
         Sleep(100);
         ready = GetFileAttributesW(complete.c_str()) != INVALID_FILE_ATTRIBUTES;
+        if (ready) break;
+        lock = CreateFileW(lockPath.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS,
+                           FILE_ATTRIBUTE_TEMPORARY, nullptr);
+        if (lock != INVALID_HANDLE_VALUE) {
+          LogLine(L"lock acquired after waiting");
+          break;
+        }
       }
       LogLine(std::wstring(L"after wait ready: ") + (ready ? L"yes" : L"no"));
+    }
+    if (!ready) {
+      // A lock made free while waiting may have belonged to a copy that has just installed.
+      ready = GetFileAttributesW(complete.c_str()) != INVALID_FILE_ATTRIBUTES;
     }
 
     if (!ready) {
@@ -529,22 +617,72 @@ static int Launch(const Args& args) {
         CloseHandle(out);
       }
 
-      HANDLE flag = CreateFileW(Join(temp, L"" FLAG_NAME).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
-                                FILE_ATTRIBUTE_NORMAL, nullptr);
-      if (flag != INVALID_HANDLE_VALUE) {
-        char text[64];
-        int len = sprintf_s(text, "%016llx\n", (unsigned long long)header.payloadHash);
-        DWORD written = 0;
-        WriteFile(flag, text, (DWORD)len, &written, nullptr);
-        CloseHandle(flag);
-      }
-      RemoveTree(runtimeRoot);
-      if (!MoveFileExW(temp.c_str(), runtimeRoot.c_str(), MOVEFILE_REPLACE_EXISTING)) {
-        const DWORD moveError = GetLastError();
+      HANDLE flag = CreateFileW(Join(temp, L"" FLAG_NAME).c_str(), GENERIC_WRITE, 0, nullptr,
+                                CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+      if (flag == INVALID_HANDLE_VALUE) {
+        const DWORD flagError = GetLastError();
         RemoveTree(temp);
-        Die(Format(L"Could not move the runtime into place (error %lu):\n%ls", moveError, runtimeRoot.c_str()));
+        Die(Format(L"Could not mark the runtime complete (error %lu):\n%ls", flagError, temp.c_str()));
       }
-      LogLine(L"unpacked");
+      char text[64];
+      int len = sprintf_s(text, "%016llx\n", (unsigned long long)header.payloadHash);
+      DWORD written = 0;
+      if (!WriteFile(flag, text, (DWORD)len, &written, nullptr) || written != (DWORD)len) {
+        const DWORD flagError = GetLastError();
+        CloseHandle(flag);
+        RemoveTree(temp);
+        Die(Format(L"Could not mark the runtime complete (error %lu):\n%ls", flagError, temp.c_str()));
+      }
+      CloseHandle(flag);
+
+      // Never remove a runtime that has a complete flag: it belongs to another copy (possibly
+      // already running). Without the lock, also never remove a runtime at all: another copy may
+      // be installing one. A stale runtime (no flag) is only replaced while holding the lock.
+      bool installed = false;
+      bool moved = false;
+      for (int attempt = 0; attempt < 300 && !installed; ++attempt) {
+        if (GetFileAttributesW(complete.c_str()) != INVALID_FILE_ATTRIBUTES) {
+          installed = true;
+          break;
+        }
+        const DWORD attrs = GetFileAttributesW(runtimeRoot.c_str());
+        if (attrs == INVALID_FILE_ATTRIBUTES) {
+          if (MoveFileExW(temp.c_str(), runtimeRoot.c_str(), 0)) {
+            installed = true;
+            moved = true;
+            break;
+          }
+          const DWORD moveError = GetLastError();
+          if (moveError != ERROR_ALREADY_EXISTS && moveError != ERROR_FILE_EXISTS &&
+              moveError != ERROR_ACCESS_DENIED && moveError != ERROR_SHARING_VIOLATION) {
+            RemoveTree(temp);
+            Die(Format(L"Could not move the runtime into place (error %lu):\n%ls", moveError,
+                       runtimeRoot.c_str()));
+          }
+          Sleep(100);
+          continue;
+        }
+        if ((attrs & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+          RemoveTree(temp);
+          Die(L"The runtime path is occupied by a file:\n" + runtimeRoot);
+        }
+        if (lock != INVALID_HANDLE_VALUE) {
+          RemoveTree(runtimeRoot);
+        } else {
+          // Another copy held the lock while we unpacked; if it has gone, take the lock before
+          // touching its path, otherwise leave its runtime alone and wait for a complete one.
+          lock = CreateFileW(lockPath.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS,
+                             FILE_ATTRIBUTE_TEMPORARY, nullptr);
+          Sleep(100);
+        }
+      }
+      if (!installed) {
+        RemoveTree(temp);
+        Die(Format(L"Could not move the runtime into place (error %lu):\n%ls", GetLastError(),
+                   runtimeRoot.c_str()));
+      }
+      if (!moved) RemoveTree(temp);
+      LogLine(moved ? L"unpacked" : L"runtime already completed by another copy");
     }
 
     if (lock != INVALID_HANDLE_VALUE) {
@@ -623,12 +761,18 @@ static void Collect(const std::wstring& root, const std::wstring& dir, std::vect
     std::wstring name = data.cFileName;
     if (name == L"." || name == L"..") continue;
     std::wstring full = Join(dir, name);
+    // Links and junctions are not payload files: following them could pack something outside
+    // --input, or recurse in a loop, and the launcher unpacks plain files only.
+    if (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;
     if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
       Collect(root, full, items);
     } else {
       FileItem item;
       item.absolute = full;
-      item.relative = full.substr(root.size() + 1);
+      // Join(root, "") ends in the separator whether or not --input did, so the relative name is
+      // right for "dist\app", "dist\app\" and a drive root alike.
+      const std::wstring prefix = Join(root, L"");
+      item.relative = full.size() > prefix.size() ? full.substr(prefix.size()) : name;
       std::replace(item.relative.begin(), item.relative.end(), L'/', L'\\');
       items.push_back(std::move(item));
     }

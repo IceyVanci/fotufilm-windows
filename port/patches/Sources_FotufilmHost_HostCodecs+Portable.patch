@@ -1,28 +1,18 @@
 diff --git a/Sources/FotufilmHost/HostCodecs+Portable.swift b/Sources/FotufilmHost/HostCodecs+Portable.swift
-index de33dbf..ae5f570 100644
+index de33dbf..2ff8479 100644
 --- a/Sources/FotufilmHost/HostCodecs+Portable.swift
 +++ b/Sources/FotufilmHost/HostCodecs+Portable.swift
-@@ -129,7 +129,7 @@ private extension String {
- /// The editor's photographs: RAW with its camera profile, as `CoreImageDecoder` opens them.
- struct PortableImageDecoder: HostImageDecoder {
+@@ -131,3 +131,3 @@ struct PortableImageDecoder: HostImageDecoder {
      func decode(_ url: URL) throws -> HostImage {
 -        #if os(Android)
 +        #if os(Android) || os(Windows)
          if let image = try Self.working(url) { return image }
-         #endif
-         return try Self.decode(url, options: UInt32(FFC_DECODE_SCENE))
-@@ -159,7 +159,7 @@ struct PortableImageDecoder: HostImageDecoder {
-         return image
-     }
+@@ -161,3 +161,3 @@ struct PortableImageDecoder: HostImageDecoder {
  
 -    #if os(Android)
 +    #if os(Android) || os(Windows)
      /// A phone holds a camera RAW as the iPhone does: decoded once no longer than the editor's
-     /// working edge, the iPhone's preview ceiling (`PreviewViewport.baseLongEdgeCeiling`), and again
-     /// only for what that cannot cover, an export. Held whole, a 61-megapixel RAW is a gigabyte of
-@@ -167,7 +167,11 @@ struct PortableImageDecoder: HostImageDecoder {
-     static let workingLongEdge = 2560
- 
+@@ -169,3 +169,7 @@ struct PortableImageDecoder: HostImageDecoder {
      private static func working(_ url: URL) throws -> HostImage? {
 -        guard let raw = try rawScene(url, longEdge: workingLongEdge) else { return nil }
 +        // The editor's working edge, unless FOTUFILM_RAW_WORKING_EDGE overrides it: 0 decodes the
@@ -31,11 +21,16 @@ index de33dbf..ae5f570 100644
 +            .flatMap { Int($0) } ?? workingLongEdge
 +        guard let raw = try rawScene(url, longEdge: edge) else { return nil }
          let scene = raw.decoded
-         let image = HostImage(working: scene.rgba, width: scene.width, height: scene.height,
-                               naturalWidth: raw.width, naturalHeight: raw.height,
-@@ -259,8 +263,55 @@ struct PortableStillEncoder: HostStillEncoder {
-         guard ffc_can_encode(type) != 0 else {
-             throw HostEngine.Failure(description: "This host cannot write \(type).")
+@@ -185,2 +189,8 @@ struct PortableImageDecoder: HostImageDecoder {
+         }
++        // RAW Corrections off asks for the whole sensor area without the camera's lens
++        // corrections. A working copy was made with them, so decode the file again the way the
++        // full decode road does without the working copy.
++        image.decodeUncorrected = {
++            try Self.decode(url, options: UInt32(FFC_DECODE_SCENE) | UInt32(FFC_DECODE_SENSOR_AREA))
++        }
+         return image
+@@ -261,4 +271,42 @@ struct PortableStillEncoder: HostStillEncoder {
          }
 -        guard still.frame == nil else {
 -            throw HostEngine.Failure(description: "This host cannot draw print frames.")
@@ -67,34 +62,16 @@ index de33dbf..ae5f570 100644
 +                still.width = framed.width
 +                still.height = framed.height
 +            case .display16(let sixteen):
-+                if let framed = compositor.frame(sixteen, width: still.width,
-+                                                 height: still.height,
-+                                                 configuration: frame, edge: still.frameEdge) {
-+                    still.pixels = .display16(framed.pixels)
-+                    still.width = framed.width
-+                    still.height = framed.height
-+                } else {
-+                    var eight = [UInt8](repeating: 255, count: still.width * still.height * 4)
-+                    for i in 0..<(still.width * still.height * 4) {
-+                        eight[i] = UInt8((sixteen[i] >> 8) & 0xff)
-+                    }
-+                    guard let framed = compositor.frame(eight, width: still.width,
-+                                                        height: still.height,
-+                                                        configuration: frame, edge: still.frameEdge)
-+                    else { throw undrawn }
-+                    still.pixels = .display8(framed.pixels)
-+                    still.width = framed.width
-+                    still.height = framed.height
-+                }
++                // The export asked for 16-bit depth: if the 16-bit compositor cannot frame it at
++                // this size (it has its own ceiling on deep canvases), say so rather than
++                // silently writing an 8-bit file the request did not ask for.
++                guard let framed = compositor.frame(sixteen, width: still.width,
++                                                    height: still.height,
++                                                    configuration: frame, edge: still.frameEdge)
++                else { throw undrawn }
++                still.pixels = .display16(framed.pixels)
++                still.width = framed.width
++                still.height = framed.height
 +            }
 +            still.frame = nil
          }
-         let exif = still.metadata == .strip ? nil : still.capture?["exif"] as? Data
-         let keepLocation: Int32 = still.metadata == .preserve ? 1 : 0
-@@ -283,4 +334,4 @@ struct PortableStillEncoder: HostStillEncoder {
-         return (still.width, still.height)
-     }
- }
--#endif
-+#endif
-\ No newline at end of file

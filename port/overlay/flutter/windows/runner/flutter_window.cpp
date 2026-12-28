@@ -3,6 +3,7 @@
 #include <flutter/standard_method_codec.h>
 #include <windows.h>
 
+#include <cstdint>
 #include <optional>
 #include <string>
 
@@ -31,6 +32,21 @@ std::wstring Wide(const std::string& utf8) {
   std::wstring text(static_cast<size_t>(size), L'\0');
   ::MultiByteToWideChar(CP_UTF8, 0, utf8.data(), length, text.data(), size);
   return text;
+}
+
+// The [width, height] that `setContentSize` carries from the driver (lib/debug/driver.dart)
+// are doubles in logical pixels; whole numbers encoded as integers are accepted too.
+double WindowSizeNumber(const flutter::EncodableValue& value) {
+  if (const auto* number = std::get_if<double>(&value)) {
+    return *number;
+  }
+  if (const auto* integer = std::get_if<int32_t>(&value)) {
+    return static_cast<double>(*integer);
+  }
+  if (const auto* big = std::get_if<int64_t>(&value)) {
+    return static_cast<double>(*big);
+  }
+  return 0.0;
 }
 
 // Releases the engine's Vulkan device while its loader is still loaded. Windows runs the Halide
@@ -87,6 +103,23 @@ bool FlutterWindow::OnCreate() {
         if (call.method_name() == "setTitle") {
           const auto* title = std::get_if<std::string>(call.arguments());
           NameWindow(title != nullptr ? *title : std::string());
+          result->Success();
+          return;
+        }
+        if (call.method_name() == "setContentSize") {
+          // Scripted checks resize the window, as a person dragging its edge does.
+          // The arguments are the wanted content size in logical pixels.
+          const auto* size =
+              std::get_if<flutter::EncodableList>(call.arguments());
+          if (size != nullptr && size->size() == 2u) {
+            const double width = WindowSizeNumber((*size)[0]);
+            const double height = WindowSizeNumber((*size)[1]);
+            if (width >= 1 && height >= 1 && width <= 16384 &&
+                height <= 16384) {
+              SetContentSize(static_cast<unsigned int>(width + 0.5),
+                             static_cast<unsigned int>(height + 0.5));
+            }
+          }
           result->Success();
           return;
         }

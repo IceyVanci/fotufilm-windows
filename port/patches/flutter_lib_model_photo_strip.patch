@@ -1,0 +1,27 @@
+diff --git a/flutter/lib/model/photo_strip.dart b/flutter/lib/model/photo_strip.dart
+index 1332963..110adba 100644
+--- a/flutter/lib/model/photo_strip.dart
++++ b/flutter/lib/model/photo_strip.dart
+@@ -24,3 +24,3 @@ class StripItem {
+   bool get waiting => doc == null;
+-  String get name => path.substring(path.lastIndexOf('/') + 1);
++  String get name => pathName(path);
+ }
+@@ -89,3 +89,3 @@ class PhotoStripModel extends ChangeNotifier {
+ 
+-  static String folderOf(String path) => path.substring(0, path.lastIndexOf('/') + 1);
++  static String folderOf(String path) => pathFolderKey(path);
+ 
+@@ -102,3 +102,6 @@ class PhotoStripModel extends ChangeNotifier {
+     try {
+-      paths = folderItems(path, await listFolder(path.substring(0, path.lastIndexOf('/')), recursive: false));
++      final folder = pathFolder(path);
++      if (folder.isNotEmpty) {
++        paths = folderItems(path, await listFolder(folder, recursive: false));
++      }
+     } catch (_) {
+@@ -108,3 +111,3 @@ class PhotoStripModel extends ChangeNotifier {
+       for (final p in paths)
+-        p == path ? file : PhotoFile(p.substring(p.lastIndexOf('/') + 1), path: p, negative: file.negative),
++        samePath(p, path) ? file : PhotoFile(pathName(p), path: p, negative: file.negative),
+     ], shown: path);
