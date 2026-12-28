@@ -10,7 +10,7 @@
 | 项 | 值 |
 |---|---|
 | 上游 | `DhaliwalX/fotufilm-engine` tag **v1.20**，commit `87607bf7`（用 tag 标定：上游 `version.env` 仍写 `MARKETING_VERSION=1.14`，未随发布更新） |
-| 移植版本 | `1.20.0-w1` |
+| 移植版本 | `1.20.0-w2` |
 | 工具链 | Swift 6.2（Windows）、Flutter 3.50.0（Dart 3.14.0）、Halide 22.0.0、MSVC 14.50、Windows SDK 10.0.26100 |
 
 ## 规模
@@ -441,3 +441,29 @@ Esc 取消取样；取样态在切换照片时复位；历史里出现「打印�
 - 不含相机扫描会话、Pixel Shift、实时负片；不含 Vogel 引擎；不含视频 Log 输入；不含 Resolve/Final Cut 插件。
 - 洋红杂点（Normal 读数时最暗处的品红噪点）本版仍未修，只做了性能重构；判定见 `docs/known-issues.md`。
 - 默认平衡/默认打印设置下，1.19 与 1.20 在相同输入上的内容区成片一致（1.19 基准对比 mean 0.0、最大 2/255）。
+
+## 十五、1.20.0-w2 —— 胶片边框片边字的 Windows 画法修复
+
+维护修订，基于 1.20.0-w1 的上游 **v1.20**（`87607bf7`），不改上游。唯一代码改动是
+`port/overlay/Sources/FotufilmHost/HostFrames+Windows.swift`（同步到 `work/1.20`）。
+
+- **竖幅照片（rotated 布局）的片边字消失**：`drawEdgePrinting` 的 2×2 逆矩阵次对角线写反
+  （`du.y` 与 `dv.x` 对调），竖幅时 `(u,v)` 全落到 [0,1] 之外、片边字覆盖率为 0。现已改成正确的逆矩阵。
+  横向时 `du.y = dv.x = 0`，旧式恰好等价，所以 1.20.0-w1 的验证没有暴露。
+- **120 / 16mm / Super 35（`horizontalTransport == false`）的片边字与 DX 条码**：`drawEdgePrinting`
+  与 `drawEdgeBars` 漏了 Mac `PrintFrameRenderer` / web `print-frame-renderer.js` 的
+  `translate(widthMM,0); rotate(π/2)` 换算（`(x,y) → (widthMM−y, x)`）。旧版 120 的 KODAK 200
+  画到顶边、16mm 的 FN73 落到画布外；现在沿输片方向印在片边。`draw` 与 `compare` 共享此换算。
+- **`photoRect()` 的 rotated 分支**：x 用错（对称孔径时碰巧正确），影响旋转布局下的相纸/纸夹遮光与
+  涂饰；按 Mac/web 的公式改为 `(x: py/scale, y: px/scale)`。与胶片边框无关。
+
+验证（release exe，fresh 用户目录，driver）：竖幅 3264×4514 JPEG + Gold 200 + 35mm 出现竖排
+片边字 `KODAK GB 200-7` 与 `1`/`1A`；竖幅 + Portra 400 的片边字与右侧 DX 条码同时正常；
+120 + Gold 200 的 `KODAK 200` 回到左侧竖排；16mm + Eterna 500 的 `FN73` 回到片边。横向 35mm 基线
+除标题栏日期 71 个像素外与 1.20.0-w1 逐像素相同；compare 前后逐像素相同。竖幅 0.5 倍 JPEG 导出
+（2195×2383）带片边字；单文件 exe `--extract-only` 得 378 文件 + `complete.flag`，`--runtime-dir`
+ 的竖幅截图与 dist/app 的 w2 截图同哈希。
+
+构建：复用 `aot-windows-119`（AOT 未重生成）；`Fotufilm-1.20.0-w2-win64.exe`，112,045,948 B，
+SHA-256 `40A8976928E7C91F34036C1CBEB722701455358E8A1648585B2D2850C42BA57D`。正式版只发布这一份 exe；debug 不随 Release 发布。
+与上游的差异同 1.20.0-w1；没有新增功能边界，也没有其它上游改动。

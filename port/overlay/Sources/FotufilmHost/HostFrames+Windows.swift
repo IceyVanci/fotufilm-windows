@@ -64,13 +64,14 @@ struct WindowsFrameCompositor: HostFrameCompositor {
             }
             if let printing = configuration.edgePrinting {
                 let (colour, blend) = marking(configuration.edgeRGB, configuration.edgeTransmission)
-                drawEdgePrinting(&canvas, printing: printing, colour: colour, mode: blend, place: place)
+                drawEdgePrinting(&canvas, geometry: geometry, printing: printing, colour: colour,
+                                 mode: blend, place: place)
             }
             if !configuration.edgeBars.isEmpty {
                 let (colour, blend) = marking(configuration.barcodeRGB,
                                               configuration.barcodeTransmission)
-                drawEdgeBars(&canvas, bars: configuration.edgeBars, colour: colour, mode: blend,
-                             place: place)
+                drawEdgeBars(&canvas, geometry: geometry, bars: configuration.edgeBars,
+                             colour: colour, mode: blend, place: place)
             }
             let cutout = Configuration.display(configuration.cutoutRGB)
             drawPerforations(&canvas, geometry: geometry, material: material.size,
@@ -132,8 +133,7 @@ struct WindowsFrameCompositor: HostFrameCompositor {
             let px = placement.image.x, py = placement.image.y
             let pw = Double(photoWidth), ph = Double(photoHeight)
             if placement.rotated {
-                return (x: (Double(canvasHeight) - (py + ph)) / scale,
-                        y: material.size.height - (px + pw) / scale,
+                return (x: py / scale, y: px / scale,
                         width: ph / scale, height: pw / scale)
             }
             return (x: px / scale, y: (Double(canvasHeight) - (py + ph)) / scale,
@@ -206,14 +206,14 @@ struct WindowsFrameCompositor: HostFrameCompositor {
             }
             if let printing = configuration.edgePrinting {
                 let (colour, blend) = marking(configuration.edgeRGB, configuration.edgeTransmission)
-                drawEdgePrinting(&canvas, printing: printing, colour: colour, mode: blend,
-                                 place: place)
+                drawEdgePrinting(&canvas, geometry: geometry, printing: printing, colour: colour,
+                                 mode: blend, place: place)
             }
             if !configuration.edgeBars.isEmpty {
                 let (colour, blend) = marking(configuration.barcodeRGB,
                                               configuration.barcodeTransmission)
-                drawEdgeBars(&canvas, bars: configuration.edgeBars, colour: colour, mode: blend,
-                             place: place)
+                drawEdgeBars(&canvas, geometry: geometry, bars: configuration.edgeBars,
+                             colour: colour, mode: blend, place: place)
             }
             let cutout = Configuration.display(configuration.cutoutRGB)
             drawPerforations(&canvas, geometry: geometry, material: material.size,
@@ -236,20 +236,30 @@ struct WindowsFrameCompositor: HostFrameCompositor {
     /// The edge printer's lettering: each mark's ink stretched to the mark's millimetre box, as
     /// the Mac stretches the glyphs' bounding box.
     private func drawEdgePrinting<Code: CanvasCode>(
-        _ canvas: inout Canvas<Code>, printing: FilmEdgePrinting, colour: Colour, mode: Blend,
+        _ canvas: inout Canvas<Code>, geometry: FilmBorderGeometry, printing: FilmEdgePrinting,
+        colour: Colour, mode: Blend,
         place: (Double, Double) -> (Double, Double)
     ) {
+        // The edge printer's x runs along transport. A gauge that transports vertically turns
+        // the reference strip with its perforations, as PrintFrameRenderer's drawing context
+        // does; passing raw millimetres here would draw its marks at the wrong side or off canvas.
+        func printed(_ x: Double, _ y: Double) -> (Double, Double) {
+            geometry.horizontalTransport ? place(x, y) : place(geometry.widthMM - y, x)
+        }
         for mark in printing.marks {
             guard let mask = Lettering.mask(mark.text) else { continue }
             let left = mark.xMM, bottom = mark.yMM
             let right = mark.xMM + mark.widthMM, top = mark.yMM + mark.heightMM
-            let a = place(left, top), b = place(right, top), c = place(left, bottom)
+            let a = printed(left, top), b = printed(right, top), c = printed(left, bottom)
             let du = (x: b.0 - a.0, y: b.1 - a.1)
             let dv = (x: c.0 - a.0, y: c.1 - a.1)
             let determinant = du.x * dv.y - du.y * dv.x
             guard abs(determinant) > 1e-9 else { continue }
-            let inverse = (x: dv.y / determinant, y: -du.y / determinant,
-                           x2: -dv.x / determinant, y2: du.x / determinant)
+            // The inverse of the columns du, dv: its off-diagonal terms are -dv.x and -du.y.
+            // Only when du.y and dv.x are zero (an upright placement) does the old ordering
+            // coincide with this one; on a rotated placement it sent every (u, v) out of range.
+            let inverse = (x: dv.y / determinant, y: -dv.x / determinant,
+                           x2: -du.y / determinant, y2: du.x / determinant)
             let corners = [a, b, c, (b.0 + c.0 - a.0, b.1 + c.1 - a.1)]
             let minX = max(0, Int(corners.map(\.0).min()!.rounded(.down)))
             let maxX = min(canvas.width - 1, Int(corners.map(\.0).max()!.rounded(.up)))
@@ -272,14 +282,18 @@ struct WindowsFrameCompositor: HostFrameCompositor {
 
     /// The DX barcode's bars, in the edge printing's coordinates.
     private func drawEdgeBars<Code: CanvasCode>(
-        _ canvas: inout Canvas<Code>, bars: [FilmEdgePrinting.Bar], colour: Colour, mode: Blend,
+        _ canvas: inout Canvas<Code>, geometry: FilmBorderGeometry, bars: [FilmEdgePrinting.Bar],
+        colour: Colour, mode: Blend,
         place: (Double, Double) -> (Double, Double)
     ) {
+        func printed(_ x: Double, _ y: Double) -> (Double, Double) {
+            geometry.horizontalTransport ? place(x, y) : place(geometry.widthMM - y, x)
+        }
         for bar in bars {
-            let corners = [place(bar.xMM, bar.yMM + bar.heightMM),
-                           place(bar.xMM + bar.widthMM, bar.yMM + bar.heightMM),
-                           place(bar.xMM + bar.widthMM, bar.yMM),
-                           place(bar.xMM, bar.yMM)]
+            let corners = [printed(bar.xMM, bar.yMM + bar.heightMM),
+                           printed(bar.xMM + bar.widthMM, bar.yMM + bar.heightMM),
+                           printed(bar.xMM + bar.widthMM, bar.yMM),
+                           printed(bar.xMM, bar.yMM)]
             canvas.fill(polygon: corners, colour: colour, mode: mode)
         }
     }
