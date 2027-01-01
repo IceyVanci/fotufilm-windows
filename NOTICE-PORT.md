@@ -10,7 +10,7 @@
 | 项 | 值 |
 |---|---|
 | 上游 | `DhaliwalX/fotufilm-engine` tag **v1.20**，commit `87607bf7`（用 tag 标定：上游 `version.env` 仍写 `MARKETING_VERSION=1.14`，未随发布更新） |
-| 移植版本 | `1.20.0-w2` |
+| 移植版本 | `1.20.0-w3` |
 | 工具链 | Swift 6.2（Windows）、Flutter 3.50.0（Dart 3.14.0）、Halide 22.0.0、MSVC 14.50、Windows SDK 10.0.26100 |
 
 ## 规模
@@ -467,3 +467,53 @@ Esc 取消取样；取样态在切换照片时复位；历史里出现「打印�
 构建：复用 `aot-windows-119`（AOT 未重生成）；`Fotufilm-1.20.0-w2-win64.exe`，112,045,948 B，
 SHA-256 `40A8976928E7C91F34036C1CBEB722701455358E8A1648585B2D2850C42BA57D`。正式版只发布这一份 exe；debug 不随 Release 发布。
 与上游的差异同 1.20.0-w1；没有新增功能边界，也没有其它上游改动。
+
+## 十六、1.20.0-w3 —— 路径、印相边框、启动器与引擎健壮性修复
+
+维护修订，基于 1.20.0-w2 的上游 **v1.20**（`87607bf7`），不改上游。修正一批 Windows 移植层缺陷：
+
+- **Windows 路径分隔符**：`photo_strip.dart` 的 `StripItem.name` / `folderOf` / `open()` 与 `editor.dart`
+  的 `openPaths` 只按 `/` 切分，`C:\...` 路径下邻居不加载、名称显示整条路径；`photo_library.dart` 的
+  `keyOf` / `addFolder` / `renameAt` / `trashFiles` 对盘符根（`D:\`、`D:/`）产生双斜杠匹配失败。
+  新增统一的 `pathFolder` / `pathFolderKey` / `pathInside` / `pathJoin` / `samePath` / `libraryFolderPath`
+  helper（`library_model.dart`），库扫描对消失/不可读条目与坏链接逐项跳过，重命名校验补齐 Windows 非法字符、
+  尾点/尾空格、255 长度与保留名（`CON`、`NUL`、`COM1-9` 等），并新增 `windows_paths_test.dart`。
+- **印相边框合成器**（`HostFrames+Windows.swift`）：`photoRect()` 改为 Mac 公式（不再假设孔径居中）；
+  4×5 片夹缺口由矩形改为经 placement 映射的椭圆；lustre 椭圆按 placement 映射，旋转纸张/载片落点正确；
+  统一 `developedOrigin`，修正 exposed / Emulsion Border / 无 strip 路径的片边偏移；`Lettering.mask` 修复
+  GDI 选入对象未恢复导致的泄漏并缓存字形遮罩（上一轮 1.20.0-w3 开发中完成，一并计入）。
+- **16-bit 带框导出**：`HostCodecs+Portable.swift` 在 16-bit 合成器返回 nil（超过 90M 像素上限）时直接抛
+  `HostEngine.Failure`，不再静默 `>>8` 写成 8-bit 文件。
+- **扫描负片与 RAW Corrections**：`HostService.swift` 在 `negativeReading != nil` 时不再把 `UnexposedEdge`
+  当胶片条带发给排版器，改用合成器已支持的“无 strip → 绘制片基/片边”回退；`HostCodecs+Portable.swift` 的
+  `working()` 补 `decodeUncorrected`，关闭 RAW 校正时走无镜头校正、整传感器区域的解码。
+- **启动器与打包器**（`packaging/launcher.cpp`）：`--clean` 只清理 launcher 受管基目录下的 16 位哈希运行时
+  目录，自定义 `--runtime-dir` 不删任何兄弟目录；`RemoveTree` 不跟随 reparse point；重写首次解包安装竞态
+  （等待锁期间检查 `complete.flag`、绝不删除已完成运行时、`complete.flag` 写入失败即报错）；打包器
+  `ValidRelativePath` 按路径段校验（放行 `a..b.png`）、`Collect` 修复 `--input` 尾分隔符截断首字符并跳过
+  junction/symlink。
+- **窗口与 DPI**（`win32_window.cpp` / `flutter_window.cpp`）：初始窗口按 DPI 缩放后适配显示器工作区，
+  `WM_DPICHANGED` 建议矩形同样限幅；实现驱动的 `setContentSize`。
+- **Halide / CPU / C ABI**：`fotufilm_engine_destroy` 不再释放进程级 Halide 设备（设备进程内只建一次，
+  退出或显式 `fotufilm_halide_shutdown` 时幂等释放，`set_film_tiles` 与释放共用锁并检查 `released`）；
+  CPU 回退入口补 64 位溢出安全的 tile 边界校验；`CInterface.swift` 的 acquire 失败路径归还 surface、
+  目标容量计算改用 `*ReportingOverflow` 防止 Swift 溢出 trap。
+- **其余**：`MappedBuffer` Windows 写入加锁并按 4 GiB 分块；缩略图仅成功才标记 `fresh`、失败/取消可重试且
+  旧代际不误删新状态；诊断构建修复环境变量越界读取、完整建目录链、`FILE_APPEND_DATA` 追加、`.log.1` 清理、
+  `FOTUFILM_DIAG=0` 与 `RecordCrash` 去 stdio。
+
+验证：`build.ps1 -SkipEditor -SkipPackage` 编译并链接 `FotufilmHost.dll` 成功；4 个 runner C++ 文件按项目
+`/W4 /WX` 编译通过（`diag.cpp` 两种诊断开关均通过）；`launcher.cpp` 两种变体编译通过并做了临时打包行为测试；
+改动相关 Dart 文件 `dart analyze` 无问题，路径/库模型/缩略图重试等测试通过；干净上游 + overlay + 全部 43 个
+补丁可重建当前 `work/1.20` 文件；`git diff --check` 干净。
+
+1.20.0-w3 release exe 冒烟（fresh 用户目录，driver）：`--extract-only` 得 378 个文件含 `complete.flag`，解包出的
+`fotufilm.exe` / `libfotufilm.dll` 与 `dist/app` 哈希一致；打开 9.9 MB 竖幅 JPEG（4389×4765）选 Gold 200 与
+35mm Film Border，片边字 `KODAK GB 200-7`、`1A`、`1` 正常；`windowSize:[1280,800]` 成功且截图 1280×800；
+导出 JPEG 4389×4765（7,773,091 B）与 16-bit RGB LZW TIFF 4389×4765（130,959,694 B）成功。未做真实
+Vulkan 设备、多显示器与全部修复项的逐项 GUI 回归。
+
+构建：上游 **v1.20**（`87607bf7`），移植版本号 `1.20.0-w3`；复用 `aot-windows-119`（52 个 Vulkan 变体 +
+CPU 回退核；`FotufilmHalide.h` 仅注释改动，内核输入未变）。单文件便携版 `Fotufilm-1.20.0-w3-win64.exe`，
+112,064,401 B，SHA-256 `9202B776510604774F5D81345F1E93E0F713E0040D51C9BD7FFB9090451F0427`。
+正式版只发布这一份 exe；`-debug` 诊断版只在本地用于排查，不随 Release 发布。
