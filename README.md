@@ -7,6 +7,10 @@ Fotufilm（[fotufilm.com](https://fotufilm.com)）的非官方 Windows 移植，
 
 上游项目：[DhaliwalX/fotufilm-engine](https://github.com/DhaliwalX/fotufilm-engine)
 
+> **通知：原始项目已推出 Windows 版本的应用。** 在官方版本结束 beta 之后，本项目将停止更新，请使用官方版本。
+>
+> 官方 Windows 版下载：[Fotufilm-Windows-x86_64.zip](https://github.com/DhaliwalX/fotufilm-engine/releases/download/v2.0-beta.7/Fotufilm-Windows-x86_64.zip) · [官方 Releases（获取最新版本）](https://github.com/DhaliwalX/fotufilm-engine/releases)
+
 ## 状态
 
 跟随上游 **1.20**，移植版本号 `1.20.0-w3`（2027-01-01：修 Windows 路径分隔符、印相边框、启动器首次安装竞态、Halide 设备生命周期、导出与诊断日志等问题）。
@@ -84,6 +88,10 @@ Fotufilm（[fotufilm.com](https://fotufilm.com)）的非官方 Windows 移植，
 An unofficial Windows port of [Fotufilm](https://fotufilm.com) with a Simplified Chinese interface.
 Not affiliated with MUAStudio Inc. Code under Apache-2.0; the 47 film profiles and editor glyphs
 remain CC BY-SA 4.0, (c) MUAStudio Inc., redistributed unmodified.
+
+The upstream project now ships an official Windows app; once it leaves beta, this port will stop
+receiving updates. Please use the official app: [Fotufilm for Windows](https://github.com/DhaliwalX/fotufilm-engine/releases/download/v2.0-beta.7/Fotufilm-Windows-x86_64.zip)
+([releases](https://github.com/DhaliwalX/fotufilm-engine/releases)).
 
 **Still images only.** The engine's movie layer is not wired on Windows, so video import, playback
 and movie export are absent. Plug-in installation, update checks and community film packs are also
